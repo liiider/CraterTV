@@ -13,6 +13,28 @@ export const runtime = 'nodejs';
 
 const gunzipAsync = promisify(gunzip);
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasValidRecordKeys(userData: unknown): boolean {
+  if (!isRecord(userData)) return false;
+
+  return Object.values(userData).every((user) => {
+    if (!isRecord(user)) return false;
+
+    return [user.playRecords, user.favorites, user.skipConfigs].every((records) => {
+      if (records == null) return true;
+      if (!isRecord(records)) return false;
+
+      return Object.keys(records).every((key) => {
+        const separator = key.indexOf('+');
+        return separator > 0 && separator < key.length - 1;
+      });
+    });
+  });
+}
+
 export async function POST(req: NextRequest) {
   try {
     // 检查存储类型
@@ -73,7 +95,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 验证数据格式
-    if (!importData.data || !importData.data.adminConfig || !importData.data.userData) {
+    if (!isRecord(importData?.data?.adminConfig) || !hasValidRecordKeys(importData.data.userData)) {
       return NextResponse.json({ error: '备份文件格式无效' }, { status: 400 });
     }
 
@@ -119,10 +141,13 @@ export async function POST(req: NextRequest) {
       // 导入跳过片头片尾配置
       if (user.skipConfigs) {
         for (const [key, skipConfig] of Object.entries(user.skipConfigs)) {
-          const [source, id] = key.split('+');
-          if (source && id) {
-            await db.setSkipConfig(username, source, id, skipConfig as any);
-          }
+          const separator = key.indexOf('+');
+          await db.setSkipConfig(
+            username,
+            key.slice(0, separator),
+            key.slice(separator + 1),
+            skipConfig as any
+          );
         }
       }
     }

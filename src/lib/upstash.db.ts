@@ -93,7 +93,7 @@ export class UpstashRedisStorage implements IStorage {
       this.client.hgetall(this.prHashKey(userName))
     );
     if (!all || Object.keys(all).length === 0) return {};
-    const result: Record<string, PlayRecord> = {};
+    const result: Record<string, PlayRecord> = Object.create(null);
     for (const [field, value] of Object.entries(all)) {
       if (value) {
         result[field] = value as PlayRecord;
@@ -137,7 +137,7 @@ export class UpstashRedisStorage implements IStorage {
       this.client.hgetall(this.favHashKey(userName))
     );
     if (!all || Object.keys(all).length === 0) return {};
-    const result: Record<string, Favorite> = {};
+    const result: Record<string, Favorite> = Object.create(null);
     for (const [field, value] of Object.entries(all)) {
       if (value) {
         result[field] = value as Favorite;
@@ -325,7 +325,7 @@ export class UpstashRedisStorage implements IStorage {
       this.client.hgetall(this.skipHashKey(userName))
     );
     if (!all || Object.keys(all).length === 0) return {};
-    const configs: { [key: string]: SkipConfig } = {};
+    const configs: Record<string, SkipConfig> = Object.create(null);
     for (const [field, value] of Object.entries(all)) {
       if (value) {
         configs[field] = value as SkipConfig;
