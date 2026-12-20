@@ -1,6 +1,6 @@
 {
   "name": "cratertv",
-  "version": "1.4.6",
+  "version": "1.5.0",
   "private": true,
   "scripts": {
     "dev": "pnpm gen:manifest && next dev -H 0.0.0.0",
@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit --incremental false",
     "test:watch": "jest --watch",
     "test": "jest",
+    "version:sync": "node scripts/convert-changelog.js",
+    "version:check": "jest --runInBand --runTestsByPath src/lib/__tests__/release-version.test.ts",
     "format": "prettier -w .",
     "format:check": "prettier -c .",
     "gen:manifest": "node scripts/generate-manifest.js",

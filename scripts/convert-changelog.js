@@ -1,6 +1,6 @@
-#!/usr/bin / env node
+#!/usr/bin/env node
 
-/* eslint-disable */
+/* eslint-disable no-console, @typescript-eslint/no-var-requires */
 
 const fs = require('fs');
 const path = require('path');
@@ -17,10 +17,20 @@ function parseChangelog(content) {
 
     // 匹配版本行: ## [X.Y.Z] - YYYY-MM-DD
     const versionMatch = trimmedLine.match(
-      /^## \[([\d.]+)\] - (\d{4}-\d{2}-\d{2})$/
+      /^## \[((?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2})\] - (\d{4}-\d{2}-\d{2})$/
     );
+    if (/^##(?!#)/.test(trimmedLine) && !versionMatch) {
+      throw new Error(`无效的发布标题 ${trimmedLine}`);
+    }
     if (versionMatch) {
       if (currentVersion) {
+        if (
+          currentVersion.version.localeCompare(versionMatch[1], 'en', {
+            numeric: true,
+          }) <= 0
+        ) {
+          throw new Error('请递增版本号，并按从新到旧的顺序排列 CHANGELOG');
+        }
         versions.push(currentVersion);
       }
 
@@ -68,6 +78,8 @@ function parseChangelog(content) {
   // 添加最后一个版本
   if (currentVersion) {
     versions.push(currentVersion);
+  } else {
+    throw new Error('CHANGELOG 中缺少发布记录');
   }
 
   // 后处理：如果某个版本没有分类内容，但有 content，则将 content 放到 changed 中
@@ -89,27 +101,20 @@ function parseChangelog(content) {
 function generateTypeScript(changelogData) {
   const entries = changelogData.versions
     .map((version) => {
-      const addedEntries = version.added
-        .map((entry) => `    "${entry}"`)
-        .join(',\n');
-      const changedEntries = version.changed
-        .map((entry) => `    "${entry}"`)
-        .join(',\n');
-      const fixedEntries = version.fixed
-        .map((entry) => `    "${entry}"`)
-        .join(',\n');
+      const entriesFor = (items) =>
+        items.map((item) => JSON.stringify(item)).join(',\n');
 
       return `  {
     version: "${version.version}",
     date: "${version.date}",
     added: [
-${addedEntries || '      // 无新增内容'}
+${entriesFor(version.added) || '      // 无新增内容'}
     ],
     changed: [
-${changedEntries || '      // 无变更内容'}
+${entriesFor(version.changed) || '      // 无变更内容'}
     ],
     fixed: [
-${fixedEntries || '      // 无修复内容'}
+${entriesFor(version.fixed) || '      // 无修复内容'}
     ]
   }`;
     })
@@ -134,98 +139,71 @@ export default changelog;
 `;
 }
 
-function updateVersionFile(version) {
-  const versionTxtPath = path.join(process.cwd(), 'VERSION.txt');
-  try {
-    fs.writeFileSync(versionTxtPath, version, 'utf8');
-    console.log(`✅ 已更新 VERSION.txt: ${version}`);
-  } catch (error) {
-    console.error(`❌ 无法更新 VERSION.txt:`, error.message);
-    process.exit(1);
-  }
+function replaceVersion(text, pattern, replacement, file) {
+  if (!pattern.test(text)) throw new Error(`${file} 中找不到当前版本号`);
+  return text.replace(pattern, replacement);
 }
 
-function updateVersionTs(version) {
-  const versionTsPath = path.join(process.cwd(), 'src/lib/version.ts');
-  try {
-    let content = fs.readFileSync(versionTsPath, 'utf8');
-
-    // 替换 CURRENT_VERSION 常量
-    const updatedContent = content.replace(
-      /const CURRENT_VERSION = ['"`][^'"`]+['"`];/,
-      `const CURRENT_VERSION = '${version}';`
+async function main() {
+  const prettier = require('prettier');
+  const root = path.resolve(__dirname, '..');
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+  const data = parseChangelog(read('CHANGELOG'));
+  const { version, date } = data.versions[0];
+  const pkg = JSON.parse(read('package.json'));
+  if (typeof pkg.version !== 'string') {
+    throw new Error('package.json 中找不到当前版本号');
+  }
+  const readme = read('README.md');
+  const heading = readme.match(/^## 近期更新\s+### (.+)$/m)?.[1];
+  if (heading !== `${version} · ${date}`) {
+    throw new Error(
+      `请先在 README.md 的近期更新顶部添加 ### ${version} · ${date}`
     );
-
-    fs.writeFileSync(versionTsPath, updatedContent, 'utf8');
-    console.log(`✅ 已更新 version.ts: ${version}`);
-  } catch (error) {
-    console.error(`❌ 无法更新 version.ts:`, error.message);
-    process.exit(1);
   }
+
+  // 校验全部输入后再写入。本地与 CI 均以 CHANGELOG 首条记录为准。
+  const outputs = {
+    'README.md': replaceVersion(
+      readme,
+      /当前版本为 `[\d.]+`/,
+      `当前版本为 \`${version}\``,
+      'README.md'
+    ),
+    'package.json': JSON.stringify({ ...pkg, version }, null, 2) + '\n',
+    'VERSION.txt': `${version}\n`,
+    'src/lib/version.ts': replaceVersion(
+      read('src/lib/version.ts'),
+      /^const CURRENT_VERSION = ['"][\d.]+['"];/m,
+      `const CURRENT_VERSION = '${version}';`,
+      'src/lib/version.ts'
+    ),
+    'src/lib/changelog.ts': await prettier.format(generateTypeScript(data), {
+      ...require('../.prettierrc.js'),
+      parser: 'typescript',
+    }),
+  };
+
+  const files = Object.entries(outputs).map(([file, text]) => {
+    const previous = read(file);
+    const eol = previous.includes('\r\n') ? '\r\n' : '\n';
+    const next = text.replace(/\r?\n/g, eol);
+    return { file, previous, next };
+  });
+  for (const { file, previous, next } of files) {
+    if (previous !== next) {
+      fs.writeFileSync(path.join(root, file), next, 'utf8');
+      console.log(`已更新 ${file}`);
+    }
+  }
+  console.log(`CraterTV ${version} 版本信息已同步`);
 }
 
-function main() {
-  try {
-    const changelogPath = path.join(process.cwd(), 'CHANGELOG');
-    const outputPath = path.join(process.cwd(), 'src/lib/changelog.ts');
-
-    console.log('正在读取 CHANGELOG 文件...');
-    const changelogContent = fs.readFileSync(changelogPath, 'utf-8');
-
-    console.log('正在解析 CHANGELOG 内容...');
-    const changelogData = parseChangelog(changelogContent);
-
-    if (changelogData.versions.length === 0) {
-      console.error('❌ 未在 CHANGELOG 中找到任何版本');
-      process.exit(1);
-    }
-
-    // 获取最新版本号（CHANGELOG中的第一个版本）
-    const latestVersion = changelogData.versions[0].version;
-    console.log(`🔢 最新版本: ${latestVersion}`);
-
-    console.log('正在生成 TypeScript 文件...');
-    const tsContent = generateTypeScript(changelogData);
-
-    // 确保输出目录存在
-    const outputDir = path.dirname(outputPath);
-    if (!fs.existsSync(outputDir)) {
-      fs.mkdirSync(outputDir, { recursive: true });
-    }
-
-    fs.writeFileSync(outputPath, tsContent, 'utf-8');
-
-    // 读取 VERSION.txt 并同步到 version.ts
-    const versionTxtPath = path.join(process.cwd(), 'VERSION.txt');
-    const versionFromFile = fs.readFileSync(versionTxtPath, 'utf8').trim();
-    console.log(`📄 VERSION.txt 版本: ${versionFromFile}`);
-    updateVersionTs(versionFromFile);
-
-    // 检查是否在 GitHub Actions 环境中运行
-    const isGitHubActions = process.env.GITHUB_ACTIONS === 'true';
-
-    if (isGitHubActions) {
-      // 在 GitHub Actions 中，更新 VERSION.txt 为 CHANGELOG 最新版本
-      console.log('正在更新 VERSION.txt...');
-      updateVersionFile(latestVersion);
-      updateVersionTs(latestVersion);
-    }
-
-    console.log(`✅ 成功生成 ${outputPath}`);
-    console.log(`📊 版本统计:`);
-    changelogData.versions.forEach((version) => {
-      console.log(
-        `   ${version.version} (${version.date}): +${version.added.length} ~${version.changed.length} !${version.fixed.length}`
-      );
-    });
-
-    console.log('\n🎉 转换完成!');
-  } catch (error) {
-    console.error('❌ 转换失败:', error);
-    process.exit(1);
-  }
-}
+module.exports = { parseChangelog };
 
 if (require.main === module) {
-  main();
+  main().catch((error) => {
+    console.error('版本同步失败', error.message);
+    process.exitCode = 1;
+  });
 }
