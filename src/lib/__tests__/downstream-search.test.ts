@@ -69,6 +69,59 @@ describe('searchFromApi without result caching', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('reports page one before waiting for later pages and cancels outstanding work', async () => {
+    jest.mocked(getConfig).mockResolvedValue({
+      SiteConfig: { SearchDownstreamMaxPage: 2 },
+    } as Awaited<ReturnType<typeof getConfig>>);
+    const controller = new AbortController();
+    const first = jest.fn();
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ...successfulPayload, pagecount: 2 }),
+      })
+      .mockImplementationOnce(
+        (_url, init) =>
+          new Promise((_, reject) => {
+            init.signal.addEventListener('abort', () =>
+              reject(new Error('cancelled'))
+            );
+          })
+      );
+    global.fetch = fetchMock;
+    const result = searchFromApi(site, '进击', {
+      signal: controller.signal,
+      onFirstPage: first,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(first).toHaveBeenCalledWith(
+      [expect.objectContaining({ id: '8047' })],
+      true
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    controller.abort();
+    expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true);
+    await expect(result).resolves.toHaveLength(1);
+  });
+
+  it('limits suggestions to one page and does not lose records with numeric years', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        list: [null, { ...successfulPayload.list[0], vod_year: 2013 }],
+        pagecount: 5,
+      }),
+    });
+    global.fetch = fetchMock;
+    const results = await searchFromApi(site, '进击', { firstPageOnly: true });
+    expect(results).toEqual([
+      expect.objectContaining({ year: '2013', douban_id: 23748525 }),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getConfig).not.toHaveBeenCalled();
+  });
+
   it('requests the source again after an empty result', async () => {
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
@@ -81,6 +134,19 @@ describe('searchFromApi without result caching', () => {
     await expect(searchFromApi(site, '不存在的影片')).resolves.toEqual([]);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('distinguishes a refused first page from an empty result in streaming mode', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 403 });
+    await expect(
+      searchFromApi(site, 'test', { reportFailure: true })
+    ).rejects.toThrow('来源请求失败');
+    global.fetch = jest
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => ({ list: null }) });
+    await expect(
+      searchFromApi(site, 'test', { reportFailure: true })
+    ).resolves.toEqual([]);
   });
 
   it('requests the source again after a 403 response', async () => {

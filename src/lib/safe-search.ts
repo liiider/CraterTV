@@ -1,6 +1,6 @@
 import { ApiSite } from '@/lib/config';
 import { searchCanonicalTitlesFromDouban } from '@/lib/douban-search';
-import { searchFromApi } from '@/lib/downstream';
+import { type SearchOptions, searchFromApi } from '@/lib/downstream';
 import { partitionVideoSourcesByPreference } from '@/lib/source-priority';
 import { runInBatches } from '@/lib/source-validation';
 import { searchCanonicalTitlesFromTmdb } from '@/lib/tmdb-search';
@@ -29,17 +29,25 @@ function dedupeResults(results: SearchResult[]) {
 
 export async function searchFromApiSiteWithTimeout(
   site: ApiSite,
-  query: string
+  query: string,
+  options?: SearchOptions
 ) {
-  return Promise.race([
-    searchFromApi(site, query),
-    new Promise<SearchResult[]>((_, reject) =>
-      setTimeout(
-        () => reject(new Error(`${site.name} timeout`)),
-        SEARCH_TIMEOUT_MS
-      )
-    ),
-  ]);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      options
+        ? searchFromApi(site, query, options)
+        : searchFromApi(site, query),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(
+          () => reject(new Error('搜索超时')),
+          SEARCH_TIMEOUT_MS
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function containsExactTitle(titles: string[], normalizedTitle: string) {
@@ -48,15 +56,20 @@ function containsExactTitle(titles: string[], normalizedTitle: string) {
   );
 }
 
-async function verifySafeSearchResult(result: SearchResult) {
-  if (
+export function hasTrustedDoubanId(result: SearchResult) {
+  return (
+    Boolean(result.title?.trim() && normalizeSearchTitle(result.title)) &&
     typeof result.douban_id === 'number' &&
     Number.isInteger(result.douban_id) &&
     result.douban_id > 0
-  ) {
-    return true;
-  }
+  );
+}
 
+async function verifySafeSearchResult(
+  result: SearchResult,
+  signal?: AbortSignal
+) {
+  if (signal?.aborted) return false;
   const title = result.title?.trim();
   const normalizedTitle = normalizeSearchTitle(title || '');
   if (!title || !normalizedTitle) return false;
@@ -68,6 +81,7 @@ async function verifySafeSearchResult(result: SearchResult) {
     // Treat an unavailable catalog as no match and continue to TMDB.
   }
 
+  if (signal?.aborted) return false;
   try {
     const tmdbTitles = await searchCanonicalTitlesFromTmdb(title);
     return containsExactTitle(tmdbTitles, normalizedTitle);
@@ -106,20 +120,26 @@ function createValidationScheduler(maxConcurrent: number) {
     });
 }
 
-export function createSafeSearchResultVerifier(): SafeSearchResultVerifier {
+export function createSafeSearchResultVerifier(
+  signal?: AbortSignal
+): SafeSearchResultVerifier {
   const validations = new Map<string, Promise<boolean>>();
   const scheduleValidation = createValidationScheduler(
     SAFE_SEARCH_VALIDATION_CONCURRENCY
   );
 
   return (result) => {
+    // ID 只证明当前条目，不能让同名、同年的其他来源共享此结论。
+    if (hasTrustedDoubanId(result)) return Promise.resolve(true);
     const normalizedTitle = normalizeSearchTitle(result.title || '');
     if (!normalizedTitle) return Promise.resolve(false);
 
     const key = `${normalizedTitle}:${result.year || 'unknown'}`;
     let validation = validations.get(key);
     if (!validation) {
-      validation = scheduleValidation(() => verifySafeSearchResult(result));
+      validation = scheduleValidation(() =>
+        verifySafeSearchResult(result, signal)
+      );
       validations.set(key, validation);
     }
 

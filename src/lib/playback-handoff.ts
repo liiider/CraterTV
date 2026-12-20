@@ -1,3 +1,4 @@
+import type { SourceStream } from '@/lib/source-stream';
 import { SearchResult } from '@/lib/types';
 
 const PLAYBACK_HANDOFF_TTL_MS = 60_000;
@@ -12,6 +13,7 @@ export interface PlaybackHandoffInput {
   clickedId?: string;
   sources: SearchResult[];
   searchComplete: boolean;
+  stream?: SourceStream;
 }
 
 export interface PlaybackHandoff extends PlaybackHandoffInput {
@@ -131,6 +133,7 @@ export function createPlaybackHandoff(
   removeExpiredHandoffs(now);
 
   const token = createToken();
+  input.stream?.retainForNavigation();
   playbackHandoffs.set(token, {
     ...input,
     sources: input.sources.map(cloneResult),

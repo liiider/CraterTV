@@ -11,92 +11,110 @@ interface ApiSearchItem {
   vod_remarks?: string;
   vod_play_url?: string;
   vod_class?: string;
-  vod_year?: string;
+  vod_year?: string | number;
   vod_content?: string;
   vod_douban_id?: number;
   type_name?: string;
 }
 
+export interface SearchOptions {
+  signal?: AbortSignal;
+  firstPageOnly?: boolean;
+  reportFailure?: boolean;
+  onFirstPage?: (results: SearchResult[], hasMore: boolean) => void;
+}
+
 async function searchPage(
   apiSite: ApiSite,
-  query: string,
   page: number,
   url: string,
-  timeoutMs = 8000
-): Promise<{ results: SearchResult[]; pageCount?: number }> {
+  signal?: AbortSignal
+): Promise<{ results: SearchResult[]; pageCount?: number; failed?: boolean }> {
+  if (signal?.aborted) return { results: [] };
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort);
+  const timeoutId = setTimeout(abort, 8000);
 
   try {
     const response = await fetch(url, {
       headers: API_CONFIG.search.headers,
       signal: controller.signal,
+      cache: 'no-store',
     });
 
-    clearTimeout(timeoutId);
-
     if (!response.ok) {
-      return { results: [] };
+      return { results: [], failed: true };
     }
 
     const data = await response.json();
     if (
-      !data ||
-      !data.list ||
-      !Array.isArray(data.list) ||
-      data.list.length === 0
+      data?.list === null ||
+      (Array.isArray(data?.list) && !data.list.length)
     ) {
       return { results: [] };
     }
+    if (!Array.isArray(data?.list)) return { results: [], failed: true };
 
     // 处理结果数据
-    const allResults = data.list.map((item: ApiSearchItem) => {
-      let episodes: string[] = [];
-      let titles: string[] = [];
+    const items: ApiSearchItem[] = data.list;
+    const allResults = items
+      .filter(
+        (item) =>
+          item &&
+          item.vod_id != null &&
+          typeof item.vod_name === 'string' &&
+          item.vod_name.trim() &&
+          typeof item.vod_play_url === 'string'
+      )
+      .map((item) => {
+        let episodes: string[] = [];
+        let titles: string[] = [];
 
-      // 使用正则表达式从 vod_play_url 提取 m3u8 链接
-      if (item.vod_play_url) {
-        // 先用 $$$ 分割
-        const vod_play_url_array = item.vod_play_url.split('$$$');
-        // 分集之间#分割，标题和播放链接 $ 分割
-        vod_play_url_array.forEach((url: string) => {
-          const matchEpisodes: string[] = [];
-          const matchTitles: string[] = [];
-          const title_url_array = url.split('#');
-          title_url_array.forEach((title_url: string) => {
-            const episode_title_url = title_url.split('$');
-            if (
-              episode_title_url.length === 2 &&
-              episode_title_url[1].endsWith('.m3u8')
-            ) {
-              matchTitles.push(episode_title_url[0]);
-              matchEpisodes.push(episode_title_url[1]);
+        // 使用正则表达式从 vod_play_url 提取 m3u8 链接
+        if (item.vod_play_url) {
+          // 先用 $$$ 分割
+          const vod_play_url_array = item.vod_play_url.split('$$$');
+          // 分集之间#分割，标题和播放链接 $ 分割
+          vod_play_url_array.forEach((url: string) => {
+            const matchEpisodes: string[] = [];
+            const matchTitles: string[] = [];
+            const title_url_array = url.split('#');
+            title_url_array.forEach((title_url: string) => {
+              const episode_title_url = title_url.split('$');
+              if (
+                episode_title_url.length === 2 &&
+                episode_title_url[1].endsWith('.m3u8')
+              ) {
+                matchTitles.push(episode_title_url[0]);
+                matchEpisodes.push(episode_title_url[1]);
+              }
+            });
+            if (matchEpisodes.length > episodes.length) {
+              episodes = matchEpisodes;
+              titles = matchTitles;
             }
           });
-          if (matchEpisodes.length > episodes.length) {
-            episodes = matchEpisodes;
-            titles = matchTitles;
-          }
-        });
-      }
+        }
 
-      return {
-        id: item.vod_id.toString(),
-        title: item.vod_name.trim().replace(/\s+/g, ' '),
-        poster: item.vod_pic,
-        episodes,
-        episodes_titles: titles,
-        source: apiSite.key,
-        source_name: apiSite.name,
-        class: item.vod_class,
-        year: item.vod_year
-          ? item.vod_year.match(/\d{4}/)?.[0] || ''
-          : 'unknown',
-        desc: cleanHtmlTags(item.vod_content || ''),
-        type_name: item.type_name,
-        douban_id: item.vod_douban_id,
-      };
-    });
+        return {
+          id: item.vod_id.toString(),
+          title: item.vod_name.trim().replace(/\s+/g, ' '),
+          poster: typeof item.vod_pic === 'string' ? item.vod_pic : '',
+          episodes,
+          episodes_titles: titles,
+          source: apiSite.key,
+          source_name: apiSite.name,
+          class: item.vod_class,
+          year: String(item.vod_year || '').match(/\d{4}/)?.[0] || 'unknown',
+          desc:
+            typeof item.vod_content === 'string'
+              ? cleanHtmlTags(item.vod_content)
+              : '',
+          type_name: item.type_name,
+          douban_id: item.vod_douban_id,
+        };
+      });
 
     // 过滤掉集数为 0 的结果
     const results = allResults.filter(
@@ -106,23 +124,44 @@ async function searchPage(
     const pageCount = page === 1 ? data.pagecount || 1 : undefined;
     return { results, pageCount };
   } catch {
+    return { results: [], failed: true };
+  } finally {
     clearTimeout(timeoutId);
-    return { results: [] };
+    signal?.removeEventListener('abort', abort);
   }
 }
 
 export async function searchFromApi(
   apiSite: ApiSite,
-  query: string
+  query: string,
+  options: SearchOptions = {}
 ): Promise<SearchResult[]> {
   try {
     const apiBaseUrl = apiSite.api;
     const apiUrl =
       apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(query);
 
-    const firstPageResult = await searchPage(apiSite, query, 1, apiUrl, 8000);
+    const firstPageResult = await searchPage(
+      apiSite,
+      1,
+      apiUrl,
+      options.signal
+    );
     const results = firstPageResult.results;
     const pageCountFromFirst = firstPageResult.pageCount;
+
+    if (
+      firstPageResult.failed &&
+      options.reportFailure &&
+      !options.signal?.aborted
+    ) {
+      throw new Error('来源请求失败');
+    }
+    if (options.signal?.aborted || options.firstPageOnly) return results;
+    if (!pageCountFromFirst || pageCountFromFirst <= 1) {
+      options.onFirstPage?.(results, false);
+      return results;
+    }
 
     const config = await getConfig();
     const MAX_SEARCH_PAGES: number = config.SiteConfig.SearchDownstreamMaxPage;
@@ -131,6 +170,7 @@ export async function searchFromApi(
     const pageCount = pageCountFromFirst || 1;
     // 确定需要获取的额外页数
     const pagesToFetch = Math.min(pageCount - 1, MAX_SEARCH_PAGES - 1);
+    options.onFirstPage?.(results.slice(), pagesToFetch > 0);
 
     // 如果有额外页数，获取更多页的结果
     if (pagesToFetch > 0) {
@@ -146,10 +186,9 @@ export async function searchFromApi(
         const pagePromise = (async () => {
           const pageResult = await searchPage(
             apiSite,
-            query,
             page,
             pageUrl,
-            8000
+            options.signal
           );
           return pageResult.results;
         })();
@@ -170,6 +209,7 @@ export async function searchFromApi(
 
     return results;
   } catch (error) {
+    if (options.reportFailure) throw error;
     return [];
   }
 }

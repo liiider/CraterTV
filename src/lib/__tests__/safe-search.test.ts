@@ -90,6 +90,22 @@ describe('safeSearchFromApiSites', () => {
     expect(searchCanonicalTitlesFromTmdb).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])(
+    'keeps ID trust local to the actual result (ID first: %s)',
+    async (idFirst) => {
+      const trusted = result('one', 'id', '同名', '2026', 123);
+      const unknown = result('two', 'no-id', '同名', '2026');
+      jest.mocked(searchCanonicalTitlesFromTmdb).mockResolvedValue([]);
+      jest
+        .mocked(searchFromApi)
+        .mockResolvedValue(idFirst ? [trusted, unknown] : [unknown, trusted]);
+      await expect(
+        safeSearchFromApiSites([sites[0]], '同名', true)
+      ).resolves.toEqual([trusted]);
+      expect(searchCanonicalTitlesFromDouban).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('falls back to exact title validation for an invalid Douban ID', async () => {
     jest.mocked(searchCanonicalTitlesFromTmdb).mockResolvedValue([]);
     jest

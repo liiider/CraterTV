@@ -36,6 +36,11 @@ import {
   findPreferredVideoSource,
   prioritizeVideoSources,
 } from '@/lib/source-priority';
+import {
+  fluidSearchEnabled,
+  followPlaybackSources,
+  openSourceStream,
+} from '@/lib/source-stream';
 import { SearchResult } from '@/lib/types';
 import { getVideoResolutionFromM3u8, processImageUrl } from '@/lib/utils';
 import { matchesPlaybackTarget } from '@/lib/video-identity';
@@ -203,6 +208,7 @@ function PlayPageClient() {
 
   // 换源加载状态
   const [isVideoLoading, setIsVideoLoading] = useState(true);
+  const [waitingForFrame, setWaitingForFrame] = useState(false);
   const [videoLoadingStage, setVideoLoadingStage] = useState<
     'initing' | 'sourceChanging'
   >('initing');
@@ -733,11 +739,20 @@ function PlayPageClient() {
     updateVideoUrl(detail, currentEpisodeIndex);
   }, [detail, currentEpisodeIndex]);
 
+  // 已选好线路但视频迟迟没有就绪时，区分片源加载和搜索等待。
+  useEffect(() => {
+    setWaitingForFrame(false);
+    if (!videoUrl || !isVideoLoading || loading || error) return;
+    const timer = setTimeout(() => setWaitingForFrame(true), 6000);
+    return () => clearTimeout(timer);
+  }, [videoUrl, isVideoLoading, loading, error]);
+
   // 优先使用搜索页短期交接的数据；无法使用时回退到完整搜索。
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
-    let readyTimer: ReturnType<typeof setTimeout> | null = null;
+    let stopStream: (() => void) | undefined;
+    let latestSources: SearchResult[] | undefined;
 
     const fetchSourceDetail = async (
       source: string,
@@ -870,6 +885,7 @@ function PlayPageClient() {
       detailData: SearchResult,
       sourcesInfo: SearchResult[]
     ) => {
+      setLoadingMessage('已找到片源，正在读取播放进度…');
       const restoredState = await restorePlaybackState(detailData);
       if (cancelled) return;
 
@@ -887,7 +903,13 @@ function PlayPageClient() {
       setVideoTitle(detailData.title || videoTitleRef.current);
       setVideoCover(detailData.poster);
       setVideoDoubanId(detailData.douban_id || 0);
-      setAvailableSources(prioritizeVideoSources(sourcesInfo));
+      // 读取续播进度期间可能还有来源到达。
+      setAvailableSources(
+        mergeRefreshedSources(
+          latestSources ?? prioritizeVideoSources(sourcesInfo),
+          detailData
+        )
+      );
       setCurrentEpisodeIndex(restoredState.episodeIndex);
       resumeTimeRef.current = restoredState.resumeTime;
       setDetail(detailData);
@@ -904,9 +926,7 @@ function PlayPageClient() {
 
       setLoadingStage('ready');
       setLoadingMessage('✨ 准备就绪，即将开始播放...');
-      readyTimer = setTimeout(() => {
-        if (!cancelled) setLoading(false);
-      }, 1000);
+      setLoading(false);
     };
 
     const initAll = async () => {
@@ -936,6 +956,66 @@ function PlayPageClient() {
       }
 
       const handoff = playbackHandoffRef.current;
+      const stream =
+        handoff?.stream ??
+        (!handoff && !currentSource && !currentId && fluidSearchEnabled()
+          ? openSourceStream(searchTitle || videoTitle)
+          : null);
+      if (stream) {
+        let incomplete = false;
+        const first = await new Promise<SearchResult[] | null>((resolve) => {
+          stopStream = followPlaybackSources(stream, {
+            target: {
+              title: videoTitle,
+              year: videoYear,
+              type: searchType,
+              doubanId: requestedDoubanId,
+            },
+            selected:
+              currentSource && currentId && !needPreferRef.current
+                ? { source: currentSource, id: currentId }
+                : undefined,
+            onFirst: resolve,
+            onFailure: () => resolve(null),
+            onUpdate: (sources, status) => {
+              if (cancelled) return;
+              latestSources = sources;
+              incomplete = status === 'incomplete';
+              setSourceSearchLoading(status === 'loading');
+              if (detailRef.current) {
+                setAvailableSources(
+                  mergeRefreshedSources(sources, detailRef.current)
+                );
+              }
+              if ((status === 'error' || incomplete) && sources.length)
+                setSourceSearchError('部分播放源未能加载');
+            },
+          });
+        });
+        if (cancelled) return;
+        if (first) {
+          const chosen =
+            currentSource && currentId && !needPreferRef.current
+              ? first.find(
+                  (item) =>
+                    item.source === currentSource && item.id === currentId
+                )
+              : first[0];
+          if (!chosen) {
+            setError(
+              incomplete
+                ? '有片源请求失败，暂时未找到匹配结果，请稍后重试'
+                : '未找到匹配结果'
+            );
+            setLoading(false);
+            return;
+          }
+          await commitInitialDetail(chosen, first);
+          return;
+        }
+        // 流式连接没有可用结果就中断时，沿用原来的交接或普通搜索。
+        latestSources = undefined;
+      }
       if (handoff) {
         const handoffSources = prioritizeVideoSources(handoff.sources);
         const backgroundRefresh = handoff.searchComplete
@@ -994,7 +1074,7 @@ function PlayPageClient() {
     return () => {
       cancelled = true;
       controller.abort();
-      if (readyTimer) clearTimeout(readyTimer);
+      stopStream?.();
     };
   }, []);
 
@@ -1487,6 +1567,16 @@ function PlayPageClient() {
 
             if (video.hls) {
               video.hls.destroy();
+              video.hls = undefined;
+            }
+            if (!Hls.isSupported()) {
+              if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                attachPlaybackDiagnostics(video);
+                video.src = url;
+              } else {
+                setError('当前浏览器不支持 HLS 播放，请用系统浏览器打开');
+              }
+              return;
             }
             const hls = new Hls({
               debug: false, // 关闭日志
@@ -1693,15 +1783,19 @@ function PlayPageClient() {
         requestWakeLock();
       }
 
-      artPlayerRef.current.on('video:volumechange', () => {
-        lastVolumeRef.current = artPlayerRef.current.volume;
+      const player = artPlayerRef.current;
+      player.on('video:volumechange', () => {
+        if (artPlayerRef.current === player)
+          lastVolumeRef.current = player.volume;
       });
-      artPlayerRef.current.on('video:ratechange', () => {
-        lastPlaybackRateRef.current = artPlayerRef.current.playbackRate;
+      player.on('video:ratechange', () => {
+        if (artPlayerRef.current === player)
+          lastPlaybackRateRef.current = player.playbackRate;
       });
 
       // 监听视频可播放事件，这时恢复播放进度更可靠
-      artPlayerRef.current.on('video:canplay', () => {
+      player.on('video:canplay', () => {
+        if (artPlayerRef.current !== player) return;
         // 若存在需要恢复的播放进度，则跳转
         if (resumeTimeRef.current && resumeTimeRef.current > 0) {
           try {
@@ -1719,6 +1813,7 @@ function PlayPageClient() {
         resumeTimeRef.current = null;
 
         setTimeout(() => {
+          if (artPlayerRef.current !== player) return;
           if (
             Math.abs(artPlayerRef.current.volume - lastVolumeRef.current) > 0.01
           ) {
@@ -2090,7 +2185,24 @@ function PlayPageClient() {
                 ></div>
 
                 {/* 换源加载蒙层 */}
-                {isVideoLoading && (
+                {isVideoLoading && waitingForFrame && (
+                  <div
+                    role='status'
+                    className='absolute inset-0 z-[500] flex flex-col items-center justify-center gap-2 rounded-xl bg-black/85 px-4 text-center text-white'
+                  >
+                    <p className='font-semibold'>
+                      已找到片源，正在等待视频画面
+                    </p>
+                    <p className='text-sm text-gray-200'>
+                      {availableSources.length > 1
+                        ? '可以继续等待，或在「换源」里试试其他线路'
+                        : sourceSearchLoading
+                        ? '正在查找其他线路'
+                        : '暂无其他线路，请检查网络或稍后重试'}
+                    </p>
+                  </div>
+                )}
+                {isVideoLoading && !waitingForFrame && (
                   <div className='absolute inset-0 bg-black/85 backdrop-blur-sm rounded-xl flex items-center justify-center z-[500] transition-all duration-300'>
                     <div className='text-center max-w-md mx-auto px-6'>
                       {/* 动画影院图标 */}
@@ -2147,6 +2259,7 @@ function PlayPageClient() {
                 currentId={currentId}
                 videoTitle={searchTitle || videoTitle}
                 availableSources={availableSources}
+                playbackLoading={isVideoLoading}
                 sourceSearchLoading={sourceSearchLoading}
                 sourceSearchError={sourceSearchError}
                 precomputedVideoInfo={precomputedVideoInfo}

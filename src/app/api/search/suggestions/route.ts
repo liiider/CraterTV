@@ -1,10 +1,14 @@
-/* eslint-disable @typescript-eslint/no-explicit-any,no-console */
+/* eslint-disable no-console */
 
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
-import { getAvailableApiSites } from '@/lib/config';
+import { getAvailableApiSites, isSafeSearchEnabledForUser } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
+import {
+  createSafeSearchResultVerifier,
+  filterSafeSearchResults,
+} from '@/lib/safe-search';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,11 +29,18 @@ export async function GET(request: NextRequest) {
     const query = searchParams.get('q')?.trim();
 
     if (!query) {
-      return NextResponse.json({ suggestions: [] }, { headers: noStoreHeaders });
+      return NextResponse.json(
+        { suggestions: [] },
+        { headers: noStoreHeaders }
+      );
     }
 
     // 生成建议
-    const suggestions = await generateSuggestions(query, authInfo.username);
+    const suggestions = await generateSuggestions(
+      query,
+      authInfo.username,
+      request.signal
+    );
 
     return NextResponse.json(
       { suggestions },
@@ -43,7 +54,11 @@ export async function GET(request: NextRequest) {
   }
 }
 
-async function generateSuggestions(query: string, username: string): Promise<
+async function generateSuggestions(
+  query: string,
+  username: string,
+  signal: AbortSignal
+): Promise<
   Array<{
     text: string;
     type: 'exact' | 'related' | 'suggestion';
@@ -52,31 +67,40 @@ async function generateSuggestions(query: string, username: string): Promise<
 > {
   const queryLower = query.toLowerCase();
 
-  const apiSites = await getAvailableApiSites(username);
+  const [apiSites, safe] = await Promise.all([
+    getAvailableApiSites(username),
+    isSafeSearchEnabledForUser(username),
+  ]);
   let realKeywords: string[] = [];
 
   if (apiSites.length > 0) {
     // 取第一个可用的数据源进行搜索
     const firstSite = apiSites[0];
-    const results = await searchFromApi(firstSite, query);
+    const page = await searchFromApi(firstSite, query, {
+      firstPageOnly: true,
+      signal,
+    });
+    const results = safe
+      ? await filterSafeSearchResults(
+          page,
+          createSafeSearchResultVerifier(signal)
+        )
+      : page;
 
     realKeywords = Array.from(
       new Set(
         results
-          .map((r: any) => r.title)
-          .filter(Boolean)
-          .flatMap((title: string) => title.split(/[ -:：·、-]/))
+          .map((result) => result.title)
           .filter(
             (w: string) => w.length > 1 && w.toLowerCase().includes(queryLower)
           )
       )
-    ).slice(0, 8);
+    );
   }
 
   // 根据关键词与查询的匹配程度计算分数，并动态确定类型
   const realSuggestions = realKeywords.map((word) => {
     const wordLower = word.toLowerCase();
-    const queryWords = queryLower.split(/[ -:：·、-]/);
 
     // 计算匹配分数：完全匹配得分更高
     let score = 1.0;
@@ -87,7 +111,7 @@ async function generateSuggestions(query: string, username: string): Promise<
       wordLower.endsWith(queryLower)
     ) {
       score = 1.8; // 前缀或后缀匹配
-    } else if (queryWords.some((qw) => wordLower.includes(qw))) {
+    } else if (wordLower.includes(queryLower)) {
       score = 1.5; // 包含查询词
     }
 
@@ -118,5 +142,5 @@ async function generateSuggestions(query: string, username: string): Promise<
     return typePriority[b.type] - typePriority[a.type];
   });
 
-  return sortedSuggestions;
+  return sortedSuggestions.slice(0, 8);
 }

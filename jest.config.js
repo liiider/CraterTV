@@ -14,6 +14,9 @@ const customJestConfig = {
   // if using TypeScript with a baseUrl set to the root directory then you need the below for alias' to work
   moduleDirectories: ['node_modules', '<rootDir>/'],
 
+  // 构建产物和本地对照副本可能包含同名的包和测试文件。
+  modulePathIgnorePatterns: ['<rootDir>/\\.next/', '<rootDir>/\\.local/'],
+
   testEnvironment: 'jest-environment-jsdom',
 
   /**

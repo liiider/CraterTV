@@ -20,7 +20,8 @@ const MobileHeader = ({ showBackButton = false }: MobileHeaderProps) => {
         <div className='flex items-center gap-2'>
           <Link
             href='/search'
-            className='w-10 h-10 p-2 rounded-full flex items-center justify-center text-theme-muted hover:bg-theme-primary-soft/70 hover:text-theme-primary transition-colors'
+            aria-label='搜索'
+            className='w-11 h-11 p-2.5 rounded-full flex items-center justify-center text-theme-muted hover:bg-theme-primary-soft/70 hover:text-theme-primary transition-colors'
           >
             <svg
               className='w-full h-full'
@@ -48,10 +49,10 @@ const MobileHeader = ({ showBackButton = false }: MobileHeaderProps) => {
       </div>
 
       {/* 中间：Logo（绝对居中） */}
-      <div className='absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2'>
+      <div className='absolute top-1/2 left-1/2 max-w-[calc(100%-13rem)] -translate-x-1/2 -translate-y-1/2'>
         <Link
           href='/'
-          className='text-2xl font-bold text-theme-primary tracking-tight hover:text-theme-primary-hover transition-colors'
+          className='block truncate text-[clamp(1.25rem,6.4vw,1.5rem)] font-bold text-theme-primary tracking-tight hover:text-theme-primary-hover transition-colors'
         >
           {siteName}
         </Link>

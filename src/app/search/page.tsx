@@ -23,6 +23,11 @@ import {
   type PlaybackHandoffSelection,
   createPlaybackHandoff,
 } from '@/lib/playback-handoff';
+import {
+  type SourceStream,
+  fluidSearchEnabled,
+  openSourceStream,
+} from '@/lib/source-stream';
 import { SearchResult } from '@/lib/types';
 
 import PageLayout from '@/components/PageLayout';
@@ -51,17 +56,19 @@ function SearchPageClient() {
 
   const router = useRouter();
   const searchParams = useSearchParams();
-  const currentQueryRef = useRef<string>('');
+  const submittedQuery = searchParams.get('q')?.trim() || '';
+  const [attempt, setAttempt] = useState(0);
+  const [searchError, setSearchError] = useState('');
+  const [composing, setComposing] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [showResults, setShowResults] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const streamRef = useRef<SourceStream | null>(null);
   const [totalSources, setTotalSources] = useState(0);
   const [completedSources, setCompletedSources] = useState(0);
-  const pendingResultsRef = useRef<SearchResult[]>([]);
-  const flushTimerRef = useRef<number | null>(null);
   const [useFluidSearch, setUseFluidSearch] = useState(true);
   // 聚合卡片 refs 与聚合统计缓存
   const groupRefs = useRef<Map<string, React.RefObject<VideoCardHandle>>>(
@@ -165,7 +172,7 @@ function SearchPageClient() {
 
   // 在“无排序”场景用于每个源批次的预排序：完全匹配标题优先，其次年份倒序，未知年份最后
   const sortBatchForNoOrder = (items: SearchResult[]) => {
-    const q = currentQueryRef.current.trim();
+    const q = submittedQuery;
     return items.slice().sort((a, b) => {
       const aExact = (a.title || '').trim() === q;
       const bExact = (b.title || '').trim() === q;
@@ -262,6 +269,9 @@ function SearchPageClient() {
         clickedId: selection.id,
         sources,
         searchComplete: searchCompleteRef.current,
+        stream: searchCompleteRef.current
+          ? undefined
+          : streamRef.current ?? undefined,
       });
     },
     []
@@ -373,8 +383,8 @@ function SearchPageClient() {
       if (yearComp !== 0) return yearComp;
 
       // 年份相同时，精确匹配在前
-      const aExactMatch = a.title === searchQuery.trim();
-      const bExactMatch = b.title === searchQuery.trim();
+      const aExactMatch = a.title === submittedQuery;
+      const bExactMatch = b.title === submittedQuery;
       if (aExactMatch && !bExactMatch) return -1;
       if (!aExactMatch && bExactMatch) return 1;
 
@@ -383,7 +393,7 @@ function SearchPageClient() {
         ? a.title.localeCompare(b.title)
         : b.title.localeCompare(a.title);
     });
-  }, [searchResults, filterAll, searchQuery]);
+  }, [searchResults, filterAll, submittedQuery]);
 
   // 聚合：应用筛选与排序
   const filteredAggResults = useMemo(() => {
@@ -413,8 +423,8 @@ function SearchPageClient() {
       if (yearComp !== 0) return yearComp;
 
       // 年份相同时，精确匹配在前
-      const aExactMatch = a[1][0].title === searchQuery.trim();
-      const bExactMatch = b[1][0].title === searchQuery.trim();
+      const aExactMatch = a[1][0].title === submittedQuery;
+      const bExactMatch = b[1][0].title === submittedQuery;
       if (aExactMatch && !bExactMatch) return -1;
       if (!aExactMatch && bExactMatch) return 1;
 
@@ -425,7 +435,7 @@ function SearchPageClient() {
         ? aTitle.localeCompare(bTitle)
         : bTitle.localeCompare(aTitle);
     });
-  }, [aggregatedResults, filterAgg, searchQuery]);
+  }, [aggregatedResults, filterAgg, submittedQuery]);
 
   useEffect(() => {
     // 无搜索参数时聚焦搜索框
@@ -433,18 +443,6 @@ function SearchPageClient() {
 
     // 初始加载搜索历史
     getSearchHistory().then(setSearchHistory);
-
-    // 读取流式搜索设置
-    if (typeof window !== 'undefined') {
-      const savedFluidSearch = localStorage.getItem('fluidSearch');
-      const defaultFluidSearch =
-        (window as any).RUNTIME_CONFIG?.FLUID_SEARCH !== false;
-      if (savedFluidSearch !== null) {
-        setUseFluidSearch(JSON.parse(savedFluidSearch));
-      } else if (defaultFluidSearch !== undefined) {
-        setUseFluidSearch(defaultFluidSearch);
-      }
-    }
 
     // 监听搜索历史更新事件
     const unsubscribe = subscribeToDataUpdates(
@@ -454,38 +452,17 @@ function SearchPageClient() {
       }
     );
 
-    // 获取滚动位置的函数 - 专门针对 body 滚动
-    const getScrollTop = () => {
-      return document.body.scrollTop || 0;
-    };
-
-    // 使用 requestAnimationFrame 持续检测滚动位置
-    let isRunning = false;
-    const checkScrollPosition = () => {
-      if (!isRunning) return;
-
-      const scrollTop = getScrollTop();
-      const shouldShow = scrollTop > 300;
-      setShowBackToTop(shouldShow);
-
-      requestAnimationFrame(checkScrollPosition);
-    };
-
-    // 启动持续检测
-    isRunning = true;
-    checkScrollPosition();
-
     // 监听 body 元素的滚动事件
     const handleScroll = () => {
-      const scrollTop = getScrollTop();
+      const scrollTop = document.body.scrollTop;
       setShowBackToTop(scrollTop > 300);
     };
 
+    handleScroll();
     document.body.addEventListener('scroll', handleScroll, { passive: true });
 
     return () => {
       unsubscribe();
-      isRunning = false; // 停止 requestAnimationFrame 循环
 
       // 移除 body 滚动事件监听器
       document.body.removeEventListener('scroll', handleScroll);
@@ -493,201 +470,106 @@ function SearchPageClient() {
   }, []);
 
   useEffect(() => {
-    // 当搜索参数变化时更新搜索状态
-    const query = searchParams.get('q') || '';
-    currentQueryRef.current = query.trim();
+    const resetFilters = { source: 'all', title: 'all', year: 'all' };
+    setFilterAll((prev) => ({ ...prev, ...resetFilters }));
+    setFilterAgg((prev) => ({ ...prev, ...resetFilters }));
+    setSearchQuery(submittedQuery);
+    setShowSuggestions(false);
+    setSearchError('');
+    setSearchResults([]);
+    setTotalSources(0);
+    setCompletedSources(0);
+    setShowResults(Boolean(submittedQuery));
+    setIsLoading(Boolean(submittedQuery));
+    groupRefs.current.clear();
+    groupStatsRef.current.clear();
+    if (!submittedQuery) return;
 
-    if (query) {
-      setSearchQuery(query);
-      // 新搜索：关闭旧连接并清空结果
-      if (eventSourceRef.current) {
-        try {
-          eventSourceRef.current.close();
-        } catch {}
-        eventSourceRef.current = null;
-      }
-      setSearchResults([]);
-      setTotalSources(0);
-      setCompletedSources(0);
-      // 清理缓冲
-      pendingResultsRef.current = [];
-      if (flushTimerRef.current) {
-        clearTimeout(flushTimerRef.current);
-        flushTimerRef.current = null;
-      }
-      setIsLoading(true);
-      setShowResults(true);
+    const controller = new AbortController();
+    const fluid = fluidSearchEnabled();
+    setUseFluidSearch(fluid);
+    addSearchHistory(submittedQuery);
+    const yearOrder =
+      viewMode === 'agg' ? filterAgg.yearOrder : filterAll.yearOrder;
+    const sort = (results: SearchResult[]) =>
+      yearOrder === 'none' ? sortBatchForNoOrder(results) : results;
 
-      const trimmed = query.trim();
-
-      // 每次搜索时重新读取设置，确保使用最新的配置
-      let currentFluidSearch = useFluidSearch;
-      if (typeof window !== 'undefined') {
-        const savedFluidSearch = localStorage.getItem('fluidSearch');
-        if (savedFluidSearch !== null) {
-          currentFluidSearch = JSON.parse(savedFluidSearch);
-        } else {
-          const defaultFluidSearch =
-            (window as any).RUNTIME_CONFIG?.FLUID_SEARCH !== false;
-          currentFluidSearch = defaultFluidSearch;
-        }
-      }
-
-      // 如果读取的配置与当前状态不同，更新状态
-      if (currentFluidSearch !== useFluidSearch) {
-        setUseFluidSearch(currentFluidSearch);
-      }
-
-      if (currentFluidSearch) {
-        // 流式搜索：打开新的流式连接
-        const es = new EventSource(
-          `/api/search/ws?q=${encodeURIComponent(trimmed)}`
+    const fetchAll = async () => {
+      setUseFluidSearch(false);
+      try {
+        const response = await fetch(
+          `/api/search?q=${encodeURIComponent(submittedQuery)}`,
+          { signal: controller.signal }
         );
-        eventSourceRef.current = es;
-
-        es.onmessage = (event) => {
-          if (!event.data) return;
-          try {
-            const payload = JSON.parse(event.data);
-            if (currentQueryRef.current !== trimmed) return;
-            switch (payload.type) {
-              case 'start':
-                setTotalSources(payload.totalSources || 0);
-                setCompletedSources(0);
-                break;
-              case 'source_result': {
-                setCompletedSources((prev) => prev + 1);
-                if (
-                  Array.isArray(payload.results) &&
-                  payload.results.length > 0
-                ) {
-                  // 缓冲新增结果，节流刷入，避免频繁重渲染导致闪烁
-                  const activeYearOrder =
-                    viewMode === 'agg'
-                      ? filterAgg.yearOrder
-                      : filterAll.yearOrder;
-                  const incoming: SearchResult[] =
-                    activeYearOrder === 'none'
-                      ? sortBatchForNoOrder(payload.results as SearchResult[])
-                      : (payload.results as SearchResult[]);
-                  pendingResultsRef.current.push(...incoming);
-                  if (!flushTimerRef.current) {
-                    flushTimerRef.current = window.setTimeout(() => {
-                      const toAppend = pendingResultsRef.current;
-                      pendingResultsRef.current = [];
-                      startTransition(() => {
-                        setSearchResults((prev) => prev.concat(toAppend));
-                      });
-                      flushTimerRef.current = null;
-                    }, 80);
-                  }
-                }
-                break;
-              }
-              case 'source_error':
-                setCompletedSources((prev) => prev + 1);
-                break;
-              case 'complete':
-                setCompletedSources(payload.completedSources || totalSources);
-                // 完成前确保将缓冲写入
-                if (pendingResultsRef.current.length > 0) {
-                  const toAppend = pendingResultsRef.current;
-                  pendingResultsRef.current = [];
-                  if (flushTimerRef.current) {
-                    clearTimeout(flushTimerRef.current);
-                    flushTimerRef.current = null;
-                  }
-                  startTransition(() => {
-                    setSearchResults((prev) => prev.concat(toAppend));
-                    // 与最后一批结果一起提交，避免把不完整快照标记为完成。
-                    setIsLoading(false);
-                  });
-                } else {
-                  setIsLoading(false);
-                }
-                try {
-                  es.close();
-                } catch {}
-                if (eventSourceRef.current === es) {
-                  eventSourceRef.current = null;
-                }
-                break;
-            }
-          } catch {}
-        };
-
-        es.onerror = () => {
-          setIsLoading(false);
-          // 错误时也清空缓冲
-          if (pendingResultsRef.current.length > 0) {
-            const toAppend = pendingResultsRef.current;
-            pendingResultsRef.current = [];
-            if (flushTimerRef.current) {
-              clearTimeout(flushTimerRef.current);
-              flushTimerRef.current = null;
-            }
-            startTransition(() => {
-              setSearchResults((prev) => prev.concat(toAppend));
-            });
-          }
-          try {
-            es.close();
-          } catch {}
-          if (eventSourceRef.current === es) {
-            eventSourceRef.current = null;
-          }
-        };
-      } else {
-        // 传统搜索：使用普通接口
-        fetch(`/api/search?q=${encodeURIComponent(trimmed)}`)
-          .then((response) => response.json())
-          .then((data) => {
-            if (currentQueryRef.current !== trimmed) return;
-
-            if (data.results && Array.isArray(data.results)) {
-              const activeYearOrder =
-                viewMode === 'agg' ? filterAgg.yearOrder : filterAll.yearOrder;
-              const results: SearchResult[] =
-                activeYearOrder === 'none'
-                  ? sortBatchForNoOrder(data.results as SearchResult[])
-                  : (data.results as SearchResult[]);
-
-              setSearchResults(results);
-              setTotalSources(1);
-              setCompletedSources(1);
-            }
-            setIsLoading(false);
-          })
-          .catch(() => {
-            setIsLoading(false);
-          });
+        if (!response.ok) throw new Error('搜索失败');
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data.results)) throw new Error('搜索结果异常');
+        setSearchResults(sort(data.results));
+        setTotalSources(1);
+        setCompletedSources(1);
+      } catch {
+        if (!controller.signal.aborted)
+          setSearchError('搜索失败，请检查网络后重试');
+      } finally {
+        if (!controller.signal.aborted) setIsLoading(false);
       }
-      setShowSuggestions(false);
-
-      // 保存到搜索历史 (事件监听会自动更新界面)
-      addSearchHistory(query);
-    } else {
-      setShowResults(false);
-      setShowSuggestions(false);
-    }
-  }, [searchParams]);
-
-  // 组件卸载时，关闭可能存在的连接
-  useEffect(() => {
-    return () => {
-      if (eventSourceRef.current) {
-        try {
-          eventSourceRef.current.close();
-        } catch {}
-        eventSourceRef.current = null;
-      }
-      if (flushTimerRef.current) {
-        clearTimeout(flushTimerRef.current);
-        flushTimerRef.current = null;
-      }
-      pendingResultsRef.current = [];
     };
-  }, []);
+
+    let unsubscribe: (() => void) | undefined;
+    let timer: number | undefined;
+    if (fluid) {
+      const stream = openSourceStream(submittedQuery);
+      streamRef.current = stream;
+      let shown = 0;
+      let pending: SearchResult[] = [];
+      const flush = () => {
+        window.clearTimeout(timer);
+        timer = undefined;
+        if (pending.length === shown) return;
+        const batch = sort(pending.slice(shown));
+        shown = pending.length;
+        startTransition(() => setSearchResults((prev) => prev.concat(batch)));
+      };
+      unsubscribe = stream.subscribe(
+        ({ results, total, completed, failed, status }) => {
+          setTotalSources(total);
+          setCompletedSources(completed);
+          pending = results;
+          if (status === 'error' && !results.length) {
+            streamRef.current = null;
+            void fetchAll();
+            return;
+          }
+          // 第一批马上显示，其余合并刷新，避免大量来源同时返回时反复排版。
+          if (!shown || status !== 'loading') flush();
+          else if (pending.length > shown && !timer)
+            timer = window.setTimeout(flush, 80);
+          if (status !== 'loading') {
+            if (status === 'error') {
+              setSearchError('连接中断，已保留收到的结果');
+            } else if (failed) {
+              setSearchError(
+                failed === total
+                  ? '所有来源均请求失败，请稍后重试'
+                  : `${failed} 个来源请求失败，搜索结果可能不完整`
+              );
+            }
+            startTransition(() => setIsLoading(false));
+          }
+        }
+      );
+    } else {
+      void fetchAll();
+    }
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      unsubscribe?.();
+      streamRef.current = null;
+    };
+  }, [submittedQuery, attempt]);
 
   // 输入框内容变化时触发，显示搜索建议
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -708,32 +590,21 @@ function SearchPageClient() {
     }
   };
 
-  // 搜索表单提交时触发，处理搜索逻辑
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = searchQuery.trim().replace(/\s+/g, ' ');
-    if (!trimmed) return;
+  const submitSearch = (value: string) => {
+    const trimmed = value.trim().replace(/\s+/g, ' ');
+    if (!trimmed || composing) return;
 
-    // 回显搜索框
+    inputRef.current?.blur();
     setSearchQuery(trimmed);
+    setShowSuggestions(false);
+    if (submittedQuery === trimmed) {
+      if (!isLoading) setAttempt((previous) => previous + 1);
+      return;
+    }
     setIsLoading(true);
     setShowResults(true);
-    setShowSuggestions(false);
-
+    setSearchResults([]);
     router.push(`/search?q=${encodeURIComponent(trimmed)}`);
-    // 其余由 searchParams 变化的 effect 处理
-  };
-
-  const handleSuggestionSelect = (suggestion: string) => {
-    setSearchQuery(suggestion);
-    setShowSuggestions(false);
-
-    // 自动执行搜索
-    setIsLoading(true);
-    setShowResults(true);
-
-    router.push(`/search?q=${encodeURIComponent(suggestion)}`);
-    // 其余由 searchParams 变化的 effect 处理
   };
 
   // 返回顶部功能
@@ -752,21 +623,33 @@ function SearchPageClient() {
 
   return (
     <PageLayout activePath='/search'>
-      <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible mb-10'>
+      <div className='px-4 sm:px-10 py-4 sm:py-8 md:pt-14 xl:pt-8 overflow-visible mb-10'>
         {/* 搜索框 */}
         <div className='mb-8'>
-          <form onSubmit={handleSearch} className='max-w-2xl mx-auto'>
-            <div className='relative'>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              submitSearch(searchQuery);
+            }}
+            className='max-w-2xl mx-auto flex items-center gap-2'
+          >
+            <div className='relative flex-1 min-w-0'>
               <Search className='absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400 dark:text-gray-500' />
               <input
                 id='searchInput'
+                ref={inputRef}
                 type='text'
+                inputMode='search'
+                enterKeyHint='search'
+                aria-label='搜索电影、电视剧'
+                onCompositionStart={() => setComposing(true)}
+                onCompositionEnd={() => setComposing(false)}
                 value={searchQuery}
                 onChange={handleInputChange}
                 onFocus={handleInputFocus}
                 placeholder='搜索电影、电视剧...'
                 autoComplete='off'
-                className='w-full h-12 rounded-lg bg-theme-surface/80 py-3 pl-10 pr-12 text-sm text-theme-foreground placeholder:text-theme-muted focus:outline-none focus:ring-2 focus:ring-theme-primary/60 focus:bg-theme-surface border border-theme-border shadow-sm'
+                className='w-full h-12 rounded-lg bg-theme-surface/80 py-3 pl-10 pr-12 text-base sm:text-sm text-theme-foreground placeholder:text-theme-muted focus:outline-none focus:ring-2 focus:ring-theme-primary/60 focus:bg-theme-surface border border-theme-border shadow-sm'
               />
 
               {/* 清除按钮 */}
@@ -778,7 +661,7 @@ function SearchPageClient() {
                     setShowSuggestions(false);
                     document.getElementById('searchInput')?.focus();
                   }}
-                  className='absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors dark:text-gray-500 dark:hover:text-gray-300'
+                  className='absolute right-0 top-1/2 h-11 w-11 grid place-items-center -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors dark:text-gray-500 dark:hover:text-gray-300'
                   aria-label='清除搜索内容'
                 >
                   <X className='h-5 w-5' />
@@ -788,33 +671,27 @@ function SearchPageClient() {
               {/* 搜索建议 */}
               <SearchSuggestions
                 query={searchQuery}
-                isVisible={showSuggestions}
-                onSelect={handleSuggestionSelect}
+                isVisible={showSuggestions && !composing}
+                onSelect={submitSearch}
                 onClose={() => setShowSuggestions(false)}
-                onEnterKey={() => {
-                  // 当用户按回车键时，使用搜索框的实际内容进行搜索
-                  const trimmed = searchQuery.trim().replace(/\s+/g, ' ');
-                  if (!trimmed) return;
-
-                  // 回显搜索框
-                  setSearchQuery(trimmed);
-                  setIsLoading(true);
-                  setShowResults(true);
-                  setShowSuggestions(false);
-
-                  router.push(`/search?q=${encodeURIComponent(trimmed)}`);
-                }}
               />
             </div>
+            <button
+              type='submit'
+              disabled={!searchQuery.trim() || composing}
+              className='h-12 px-4 shrink-0 rounded-lg bg-theme-primary-hover font-medium text-white hover:brightness-95 disabled:opacity-60'
+            >
+              搜索
+            </button>
           </form>
         </div>
 
         {/* 搜索结果或搜索历史 */}
-        <div className='max-w-[95%] mx-auto mt-12 overflow-visible'>
+        <div className='max-w-[95%] mx-auto mt-6 sm:mt-12 overflow-visible'>
           {showResults ? (
             <section className='mb-12'>
               {/* 标题 */}
-              <div className='mb-4'>
+              <div className='flex items-center justify-between gap-3 mb-1 sm:mb-3'>
                 <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
                   搜索结果
                   {totalSources > 0 && useFluidSearch && (
@@ -828,26 +705,8 @@ function SearchPageClient() {
                     </span>
                   )}
                 </h2>
-              </div>
-              {/* 筛选器 + 聚合开关 同行 */}
-              <div className='mb-8 flex items-center justify-between gap-3'>
-                <div className='flex-1 min-w-0'>
-                  {viewMode === 'agg' ? (
-                    <SearchResultFilter
-                      categories={filterOptions.categoriesAgg}
-                      values={filterAgg}
-                      onChange={(v) => setFilterAgg(v as any)}
-                    />
-                  ) : (
-                    <SearchResultFilter
-                      categories={filterOptions.categoriesAll}
-                      values={filterAll}
-                      onChange={(v) => setFilterAll(v as any)}
-                    />
-                  )}
-                </div>
                 {/* 聚合开关 */}
-                <label className='flex items-center gap-2 cursor-pointer select-none shrink-0'>
+                <label className='flex min-h-[44px] items-center gap-2 cursor-pointer select-none shrink-0'>
                   <span className='text-xs sm:text-sm text-gray-700 dark:text-gray-300'>
                     聚合
                   </span>
@@ -865,8 +724,40 @@ function SearchPageClient() {
                   </div>
                 </label>
               </div>
+              {/* 筛选器 */}
+              <div className='mb-4 sm:mb-8'>
+                <div className='min-w-0'>
+                  {viewMode === 'agg' ? (
+                    <SearchResultFilter
+                      categories={filterOptions.categoriesAgg}
+                      values={filterAgg}
+                      onChange={(v) => setFilterAgg(v as any)}
+                    />
+                  ) : (
+                    <SearchResultFilter
+                      categories={filterOptions.categoriesAll}
+                      values={filterAll}
+                      onChange={(v) => setFilterAll(v as any)}
+                    />
+                  )}
+                </div>
+              </div>
+              {searchError && (
+                <div
+                  role='status'
+                  className='flex items-center gap-3 text-sm mb-4'
+                >
+                  {searchError}
+                  <button
+                    className='min-h-[44px] underline'
+                    onClick={() => submitSearch(submittedQuery)}
+                  >
+                    重试
+                  </button>
+                </div>
+              )}
               {searchResults.length === 0 ? (
-                isLoading ? (
+                searchError ? null : isLoading ? (
                   <div className='flex justify-center items-center h-40'>
                     <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-theme-primary'></div>
                   </div>
@@ -912,9 +803,7 @@ function SearchPageClient() {
                               source_names={source_names}
                               douban_id={douban_id}
                               query={
-                                searchQuery.trim() !== title
-                                  ? searchQuery.trim()
-                                  : ''
+                                submittedQuery !== title ? submittedQuery : ''
                               }
                               type={type}
                               preparePlaybackHandoff={preparePlaybackHandoff}
@@ -943,8 +832,8 @@ function SearchPageClient() {
                             source_name={item.source_name}
                             douban_id={item.douban_id}
                             query={
-                              searchQuery.trim() !== item.title
-                                ? searchQuery.trim()
+                              submittedQuery !== item.title
+                                ? submittedQuery
                                 : ''
                             }
                             year={item.year}
@@ -979,12 +868,7 @@ function SearchPageClient() {
                 {searchHistory.map((item) => (
                   <div key={item} className='relative group'>
                     <button
-                      onClick={() => {
-                        setSearchQuery(item);
-                        router.push(
-                          `/search?q=${encodeURIComponent(item.trim())}`
-                        );
-                      }}
+                      onClick={() => submitSearch(item)}
                       className='px-4 py-2 bg-gray-500/10 hover:bg-gray-300 rounded-full text-sm text-gray-700 transition-colors duration-200 dark:bg-gray-700/50 dark:hover:bg-gray-600 dark:text-gray-300'
                     >
                       {item}

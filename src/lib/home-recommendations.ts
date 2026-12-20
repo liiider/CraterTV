@@ -12,7 +12,8 @@ type RecommendationResults<T> = Record<
 
 export async function settleRecommendations<T>(
   requests: RecommendationRequests<T>,
-  onRejected?: (section: HomeRecommendationSection, reason: unknown) => void
+  onRejected?: (section: HomeRecommendationSection, reason: unknown) => void,
+  onRow?: (section: HomeRecommendationSection, result: T | undefined) => void
 ): Promise<RecommendationResults<T>> {
   const sections: HomeRecommendationSection[] = [
     'movies',
@@ -20,27 +21,17 @@ export async function settleRecommendations<T>(
     'varietyShows',
     'animes',
   ];
-  const settledResults = await Promise.allSettled(
-    sections.map((section) => requests[section])
+  const [movies, tvShows, varietyShows, animes] = await Promise.all(
+    sections.map(async (section) => {
+      let value: T | undefined;
+      try {
+        value = await requests[section];
+      } catch (reason) {
+        onRejected?.(section, reason);
+      }
+      onRow?.(section, value);
+      return value;
+    })
   );
-  const [movies, tvShows, varietyShows, animes] = settledResults;
-
-  const getValue = (
-    section: HomeRecommendationSection,
-    settledResult: PromiseSettledResult<T>
-  ): T | undefined => {
-    if (settledResult.status === 'fulfilled') {
-      return settledResult.value;
-    }
-
-    onRejected?.(section, settledResult.reason);
-    return undefined;
-  };
-
-  return {
-    movies: getValue('movies', movies),
-    tvShows: getValue('tvShows', tvShows),
-    varietyShows: getValue('varietyShows', varietyShows),
-    animes: getValue('animes', animes),
-  };
+  return { movies, tvShows, varietyShows, animes };
 }

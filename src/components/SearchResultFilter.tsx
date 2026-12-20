@@ -172,7 +172,7 @@ const SearchResultFilter: React.FC<SearchResultFilterProps> = ({
 
   return (
     <>
-      <div className='relative inline-flex rounded-full p-0.5 sm:p-1 bg-transparent gap-1 sm:gap-2'>
+      <div className='relative flex flex-wrap items-center gap-x-2 sm:gap-x-3'>
         {categories.map((category) => (
           <div
             key={category.key}
@@ -183,7 +183,7 @@ const SearchResultFilter: React.FC<SearchResultFilterProps> = ({
           >
             <button
               onClick={() => handleCategoryClick(category.key)}
-              className={`relative z-10 px-1.5 py-0.5 sm:px-2 sm:py-1 md:px-4 md:py-2 text-xs sm:text-sm font-medium rounded-full transition-all duration-200 whitespace-nowrap ${
+              className={`relative z-10 min-h-[44px] min-w-[44px] px-1.5 py-0.5 sm:px-2 sm:py-1 md:px-4 md:py-2 text-xs sm:text-sm font-medium rounded-full transition-all duration-200 whitespace-nowrap ${
                 activeCategory === category.key
                   ? isDefaultValue(category.key)
                     ? 'text-gray-900 dark:text-gray-100 cursor-default'
@@ -193,7 +193,9 @@ const SearchResultFilter: React.FC<SearchResultFilterProps> = ({
                   : 'text-theme-primary hover:text-theme-primary-hover cursor-pointer'
               }`}
             >
-              <span>{getDisplayText(category.key)}</span>
+              <span className='inline-block align-middle max-w-[8rem] truncate'>
+                {getDisplayText(category.key)}
+              </span>
               <svg
                 className={`inline-block w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5 sm:ml-1 transition-transform duration-200 ${
                   activeCategory === category.key ? 'rotate-180' : ''
@@ -232,14 +234,14 @@ const SearchResultFilter: React.FC<SearchResultFilterProps> = ({
               }
               onChange({ ...mergedValues, yearOrder: next });
             }}
-            className={`relative z-10 px-1.5 py-0.5 sm:px-2 sm:py-1 md:px-4 md:py-2 text-xs sm:text-sm font-medium rounded-full transition-all duration-200 whitespace-nowrap ${
+            className={`relative z-10 min-h-[44px] min-w-[44px] px-1.5 py-0.5 sm:px-2 sm:py-1 md:px-4 md:py-2 text-xs sm:text-sm font-medium rounded-full transition-all duration-200 whitespace-nowrap ${
               mergedValues.yearOrder === 'none'
                 ? 'text-gray-700 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100 cursor-pointer'
                 : 'text-theme-primary hover:text-theme-primary-hover cursor-pointer'
             }`}
             aria-label={`按年份${
               mergedValues.yearOrder === 'none'
-                ? '排序'
+                ? ''
                 : mergedValues.yearOrder === 'desc'
                 ? '降序'
                 : '升序'
@@ -287,7 +289,7 @@ const SearchResultFilter: React.FC<SearchResultFilterProps> = ({
                       onClick={() =>
                         handleOptionSelect(activeCategory, option.value)
                       }
-                      className={`px-2 py-1.5 sm:px-3 sm:py-2 text-xs sm:text-sm rounded-lg transition-all duration-200 text-left ${
+                      className={`min-h-[44px] break-words px-2 py-1.5 sm:px-3 sm:py-2 text-xs sm:text-sm rounded-lg transition-all duration-200 text-left ${
                         isOptionSelected(activeCategory, option.value)
                           ? 'bg-theme-primary-soft text-theme-primary border border-theme-primary/25'
                           : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100/80 dark:hover:bg-gray-700/80'

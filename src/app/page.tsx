@@ -14,7 +14,6 @@ import {
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { getDoubanCategories, getDoubanRecommends } from '@/lib/douban.client';
-import type { HomeRecommendationSection } from '@/lib/home-recommendations';
 import { settleRecommendations } from '@/lib/home-recommendations';
 import { DoubanItem } from '@/lib/types';
 
@@ -27,11 +26,12 @@ import VideoCard from '@/components/VideoCard';
 
 function HomeClient() {
   const [activeTab, setActiveTab] = useState<'home' | 'favorites'>('home');
-  const [hotMovies, setHotMovies] = useState<DoubanItem[]>([]);
-  const [hotTvShows, setHotTvShows] = useState<DoubanItem[]>([]);
-  const [hotVarietyShows, setHotVarietyShows] = useState<DoubanItem[]>([]);
-  const [hotAnimes, setHotAnimes] = useState<DoubanItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [hotMovies, setHotMovies] = useState<DoubanItem[] | null>(null);
+  const [hotTvShows, setHotTvShows] = useState<DoubanItem[] | null>(null);
+  const [hotVarietyShows, setHotVarietyShows] = useState<DoubanItem[] | null>(
+    null
+  );
+  const [hotAnimes, setHotAnimes] = useState<DoubanItem[] | null>(null);
   const { announcement } = useSite();
 
   const [showAnnouncement, setShowAnnouncement] = useState(false);
@@ -64,68 +64,51 @@ function HomeClient() {
   const [favoriteItems, setFavoriteItems] = useState<FavoriteItem[]>([]);
 
   useEffect(() => {
-    const fetchRecommendData = async () => {
-      try {
-        setLoading(true);
-
-        // 各栏目独立加载，单个豆瓣请求失败时保留其他成功结果
-        const { movies, tvShows, varietyShows, animes } =
-          await settleRecommendations(
-            {
-              movies: getDoubanCategories({
-                kind: 'movie',
-                category: '热门',
-                type: '全部',
-              }),
-              tvShows: getDoubanCategories({
-                kind: 'tv',
-                category: 'tv',
-                type: 'tv',
-              }),
-              varietyShows: getDoubanCategories({
-                kind: 'tv',
-                category: 'show',
-                type: 'show',
-              }),
-              animes: getDoubanRecommends({
-                kind: 'tv',
-                category: '动画',
-                format: '电视剧',
-                label: '',
-                region: '',
-                year: '',
-                platform: '',
-                sort: '',
-              }),
-            },
-            (section: HomeRecommendationSection, reason: unknown) => {
-              console.error(`获取首页推荐栏目失败: ${section}`, reason);
-            }
-          );
-
-        if (movies?.code === 200) {
-          setHotMovies(movies.list);
-        }
-
-        if (tvShows?.code === 200) {
-          setHotTvShows(tvShows.list);
-        }
-
-        if (varietyShows?.code === 200) {
-          setHotVarietyShows(varietyShows.list);
-        }
-
-        if (animes?.code === 200) {
-          setHotAnimes(animes.list);
-        }
-      } catch (error) {
-        console.error('获取推荐数据失败:', error);
-      } finally {
-        setLoading(false);
-      }
+    let cancelled = false;
+    const setters = {
+      movies: setHotMovies,
+      tvShows: setHotTvShows,
+      varietyShows: setHotVarietyShows,
+      animes: setHotAnimes,
     };
-
-    fetchRecommendData();
+    void settleRecommendations(
+      {
+        movies: getDoubanCategories({
+          kind: 'movie',
+          category: '热门',
+          type: '全部',
+        }),
+        tvShows: getDoubanCategories({
+          kind: 'tv',
+          category: 'tv',
+          type: 'tv',
+        }),
+        varietyShows: getDoubanCategories({
+          kind: 'tv',
+          category: 'show',
+          type: 'show',
+        }),
+        animes: getDoubanRecommends({
+          kind: 'tv',
+          category: '动画',
+          format: '电视剧',
+          label: '',
+          region: '',
+          year: '',
+          platform: '',
+          sort: '',
+        }),
+      },
+      (section, reason) =>
+        console.error(`获取首页推荐栏目失败: ${section}`, reason),
+      (section, result) => {
+        if (!cancelled)
+          setters[section](result?.code === 200 ? result.list : []);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // 处理收藏数据更新的函数
@@ -261,7 +244,7 @@ function HomeClient() {
                   </Link>
                 </div>
                 <ScrollableRow>
-                  {loading
+                  {hotMovies === null
                     ? // 加载状态显示灰色占位数据
                       Array.from({ length: 8 }).map((_, index) => (
                         <div
@@ -309,7 +292,7 @@ function HomeClient() {
                   </Link>
                 </div>
                 <ScrollableRow>
-                  {loading
+                  {hotTvShows === null
                     ? // 加载状态显示灰色占位数据
                       Array.from({ length: 8 }).map((_, index) => (
                         <div
@@ -356,7 +339,7 @@ function HomeClient() {
                   </Link>
                 </div>
                 <ScrollableRow>
-                  {loading
+                  {hotAnimes === null
                     ? // 加载状态显示灰色占位数据
                       Array.from({ length: 8 }).map((_, index) => (
                         <div
@@ -402,7 +385,7 @@ function HomeClient() {
                   </Link>
                 </div>
                 <ScrollableRow>
-                  {loading
+                  {hotVarietyShows === null
                     ? // 加载状态显示灰色占位数据
                       Array.from({ length: 8 }).map((_, index) => (
                         <div
