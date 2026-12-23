@@ -1,10 +1,9 @@
-/* eslint-disable react-hooks/exhaustive-deps */
-
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 
 interface WeekdaySelectorProps {
+  selectedWeekday: string;
   onWeekdayChange: (weekday: string) => void;
   className?: string;
 }
@@ -20,26 +19,10 @@ const weekdays = [
 ];
 
 const WeekdaySelector: React.FC<WeekdaySelectorProps> = ({
+  selectedWeekday,
   onWeekdayChange,
   className = '',
 }) => {
-  // 获取今天的星期数，默认选中今天
-  const getTodayWeekday = (): string => {
-    const today = new Date().getDay();
-    // getDay() 返回 0-6，0 是周日，1-6 是周一到周六
-    const weekdayMap = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    return weekdayMap[today];
-  };
-
-  const [selectedWeekday, setSelectedWeekday] = useState<string>(
-    getTodayWeekday()
-  );
-
-  // 组件初始化时通知父组件默认选中的星期
-  useEffect(() => {
-    onWeekdayChange(getTodayWeekday());
-  }, []); // 只在组件挂载时执行一次
-
   return (
     <div
       className={`relative inline-flex rounded-full p-0.5 sm:p-1 ${className}`}
@@ -49,15 +32,14 @@ const WeekdaySelector: React.FC<WeekdaySelectorProps> = ({
         return (
           <button
             key={weekday.value}
-            onClick={() => {
-              setSelectedWeekday(weekday.value);
-              onWeekdayChange(weekday.value);
-            }}
+            type='button'
+            aria-pressed={isActive}
+            onClick={() => onWeekdayChange(weekday.value)}
             className={`
-              relative z-10 px-2 py-1 sm:px-4 sm:py-2 text-xs sm:text-sm font-medium rounded-full transition-all duration-200 whitespace-nowrap
+              relative z-10 min-h-10 px-1.5 sm:px-4 text-xs sm:text-sm font-medium rounded-full transition-colors duration-200 whitespace-nowrap
               ${
                 isActive
-                  ? 'text-theme-primary font-semibold'
+                  ? 'bg-theme-primary/10 text-theme-primary font-semibold'
                   : 'text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 cursor-pointer'
               }
             `}

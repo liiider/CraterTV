@@ -1,50 +1,72 @@
 /* eslint-disable no-console,@typescript-eslint/no-explicit-any */
 
+import { randomUUID, timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getConfig, refineConfig } from '@/lib/config';
+import { getConfig, refineConfig, setCachedConfig } from '@/lib/config';
+import { CRON_TTL_SECONDS } from '@/lib/cron-lock';
 import { db } from '@/lib/db';
 import { fetchVideoDetail } from '@/lib/fetchVideoDetail';
 import { refreshLiveChannels } from '@/lib/live';
 import { SearchResult } from '@/lib/types';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+type Job = { failures: number; signal: AbortSignal };
 
 export async function GET(request: NextRequest) {
-  console.log(request.url);
+  const secret = process.env.CRON_SECRET;
+  const storage = process.env.NEXT_PUBLIC_STORAGE_TYPE;
+  if (!secret || !storage || storage === 'localstorage') {
+    return NextResponse.json({ error: 'Scheduled refresh disabled' }, { status: 503 });
+  }
+  const actual = Buffer.from(request.headers.get('authorization') ?? '');
+  const expected = Buffer.from('Bearer ' + secret);
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const token = randomUUID();
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleRenewal = () => {
+    timer = setTimeout(async () => {
+      try {
+        if (!(await db.renewCronLock(token))) controller.abort();
+        if (!controller.signal.aborted) scheduleRenewal();
+      } catch {
+        controller.abort();
+      }
+    }, (CRON_TTL_SECONDS * 1000) / 3);
+  };
   try {
-    console.log('Cron job triggered:', new Date().toISOString());
-
-    cronJob();
-
-    return NextResponse.json({
-      success: true,
-      message: 'Cron job executed successfully',
-      timestamp: new Date().toISOString(),
-    });
-  } catch (error) {
-    console.error('Cron job failed:', error);
-
+    if (!(await db.acquireCronLock(token))) {
+      return NextResponse.json({ success: true, skipped: true });
+    }
+    scheduleRenewal();
+    const job = { failures: 0, signal: controller.signal };
+    await refreshConfig(job);
+    await refreshAllLiveChannels(job);
+    await refreshRecordAndFavorites(job);
+    job.signal.throwIfAborted();
     return NextResponse.json(
-      {
-        success: false,
-        message: 'Cron job failed',
-        error: error instanceof Error ? error.message : 'Unknown error',
-        timestamp: new Date().toISOString(),
-      },
-      { status: 500 }
+      { success: !job.failures, failures: job.failures },
+      { status: job.failures ? 500 : 200 }
     );
+  } catch {
+    console.error('定时刷新失败或任务锁已失效');
+    return NextResponse.json({ success: false }, { status: 500 });
+  } finally {
+    controller.abort();
+    clearTimeout(timer);
   }
 }
 
-async function cronJob() {
-  await refreshConfig();
-  await refreshAllLiveChannels();
-  await refreshRecordAndFavorites();
-}
-
-async function refreshAllLiveChannels() {
-  const config = await getConfig();
+async function refreshAllLiveChannels(job: Job) {
+  job.signal.throwIfAborted();
+  const config = await getConfig({ requireFresh: true });
+  const counts = new Map<string, number>();
 
   // 并发刷新所有启用的直播源
   const refreshPromises = (config.LiveConfig || [])
@@ -52,25 +74,41 @@ async function refreshAllLiveChannels() {
     .map(async (liveInfo) => {
       try {
         const nums = await refreshLiveChannels(liveInfo);
-        liveInfo.channelNumber = nums;
-      } catch (error) {
-        console.error(`刷新直播源失败 [${liveInfo.name || liveInfo.key}]:`, error);
-        liveInfo.channelNumber = 0;
+        if (liveInfo.channelNumber !== nums) counts.set(liveInfo.key, nums);
+      } catch {
+        job.failures++;
+        console.error('刷新直播源失败');
       }
     });
 
   // 等待所有刷新任务完成
   await Promise.all(refreshPromises);
 
-  // 保存配置
-  await db.saveAdminConfig(config);
+  if (!counts.size) return;
+  // Reload after network I/O so a concurrent admin edit isn't overwritten.
+  const latest = await getConfig({ requireFresh: true });
+  const updated = {
+    ...latest,
+    LiveConfig: latest.LiveConfig?.map(live => {
+      const count = counts.get(live.key);
+      const sameSource = config.LiveConfig?.some(s => s.key === live.key && s.url === live.url);
+      return count !== undefined && sameSource && !live.disabled
+        ? { ...live, channelNumber: count } : live;
+    }),
+  };
+  job.signal.throwIfAborted();
+  await db.saveAdminConfig(updated);
+  await setCachedConfig(updated);
 }
 
-async function refreshConfig() {
-  let config = await getConfig();
+async function refreshConfig(job: Job) {
+  const config = await getConfig({ requireFresh: true });
   if (config && config.ConfigSubscribtion && config.ConfigSubscribtion.URL && config.ConfigSubscribtion.AutoUpdate) {
     try {
-      const response = await fetch(config.ConfigSubscribtion.URL);
+      const response = await fetch(config.ConfigSubscribtion.URL, {
+        signal: job.signal,
+        cache: 'no-store',
+      });
 
       if (!response.ok) {
         throw new Error(`请求失败: ${response.status} ${response.statusText}`);
@@ -94,19 +132,26 @@ async function refreshConfig() {
       } catch (e) {
         throw new Error('配置文件格式错误，请检查 JSON 语法');
       }
-      config.ConfigFile = decodedContent;
-      config.ConfigSubscribtion.LastCheck = new Date().toISOString();
-      config = refineConfig(config);
-      await db.saveAdminConfig(config);
-    } catch (e) {
-      console.error('刷新配置失败:', e);
+      const latest = await getConfig({ requireFresh: true });
+      if (!latest.ConfigSubscribtion.AutoUpdate ||
+          latest.ConfigSubscribtion.URL !== config.ConfigSubscribtion.URL) return;
+      const updated = structuredClone(latest);
+      updated.ConfigFile = decodedContent;
+      updated.ConfigSubscribtion.LastCheck = new Date().toISOString();
+      job.signal.throwIfAborted();
+      await db.saveAdminConfig(refineConfig(updated));
+      await setCachedConfig(updated);
+    } catch {
+      job.failures++;
+      console.error('刷新配置失败');
     }
   } else {
     console.log('跳过刷新：未配置订阅地址或自动更新');
   }
 }
 
-async function refreshRecordAndFavorites() {
+async function refreshRecordAndFavorites(job: Job) {
+  job.signal.throwIfAborted();
   try {
     const users = await db.getAllUsers();
     if (process.env.USERNAME && !users.includes(process.env.USERNAME)) {
@@ -151,7 +196,7 @@ async function refreshRecordAndFavorites() {
       const results: T[] = [];
       let index = 0;
       const worker = async () => {
-        while (index < tasks.length) {
+        while (index < tasks.length && !job.signal.aborted) {
           const i = index++;
           results[i] = await tasks[i]();
         }
@@ -162,7 +207,6 @@ async function refreshRecordAndFavorites() {
 
     // 处理单个用户的播放记录和收藏
     const processUser = async (user: string) => {
-      console.log(`开始处理用户: ${user}`);
 
       // 播放记录
       try {
@@ -181,12 +225,14 @@ async function refreshRecordAndFavorites() {
 
             const detail = await getDetail(source, id, record.title);
             if (!detail) {
+              job.failures++;
               console.warn(`跳过无法获取详情的播放记录: ${key}`);
               return;
             }
 
             const episodeCount = detail.episodes?.length || 0;
             if (episodeCount > 0 && episodeCount !== record.total_episodes) {
+              job.signal.throwIfAborted();
               await db.savePlayRecord(user, source, id, {
                 title: detail.title || record.title,
                 source_name: record.source_name,
@@ -205,15 +251,17 @@ async function refreshRecordAndFavorites() {
             }
 
             processedRecords++;
-          } catch (err) {
-            console.error(`处理播放记录失败 (${key}):`, err);
+          } catch {
+            job.failures++;
+            console.error('处理播放记录失败');
           }
         });
 
         await runWithConcurrency(tasks, 5);
         console.log(`播放记录处理完成: ${processedRecords}/${totalRecords}`);
-      } catch (err) {
-        console.error(`获取用户播放记录失败 (${user}):`, err);
+      } catch {
+        job.failures++;
+        console.error('获取用户播放记录失败');
       }
 
       // 收藏
@@ -236,12 +284,14 @@ async function refreshRecordAndFavorites() {
 
             const favDetail = await getDetail(source, id, fav.title);
             if (!favDetail) {
+              job.failures++;
               console.warn(`跳过无法获取详情的收藏: ${key}`);
               return;
             }
 
             const favEpisodeCount = favDetail.episodes?.length || 0;
             if (favEpisodeCount > 0 && favEpisodeCount !== fav.total_episodes) {
+              job.signal.throwIfAborted();
               await db.saveFavorite(user, source, id, {
                 title: favDetail.title || fav.title,
                 source_name: fav.source_name,
@@ -257,15 +307,17 @@ async function refreshRecordAndFavorites() {
             }
 
             processedFavorites++;
-          } catch (err) {
-            console.error(`处理收藏失败 (${key}):`, err);
+          } catch {
+            job.failures++;
+            console.error('处理收藏失败');
           }
         });
 
         await runWithConcurrency(tasks, 5);
         console.log(`收藏处理完成: ${processedFavorites}/${totalFavorites}`);
-      } catch (err) {
-        console.error(`获取用户收藏失败 (${user}):`, err);
+      } catch {
+        job.failures++;
+        console.error('获取用户收藏失败');
       }
     };
 
@@ -274,7 +326,8 @@ async function refreshRecordAndFavorites() {
     await runWithConcurrency(userTasks, 3);
 
     console.log('刷新播放记录/收藏任务完成');
-  } catch (err) {
-    console.error('刷新播放记录/收藏任务启动失败', err);
+  } catch {
+    job.failures++;
+    console.error('刷新播放记录和收藏失败');
   }
 }

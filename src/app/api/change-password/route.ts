@@ -3,7 +3,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
+import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
+import { passwordChangeError } from '@/lib/request-guards';
 
 export const runtime = 'nodejs';
 
@@ -21,18 +23,10 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = await request.json();
-    const { newPassword } = body;
-
     // 获取认证信息
     const authInfo = getAuthInfoFromCookie(request);
     if (!authInfo || !authInfo.username) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    // 验证新密码
-    if (!newPassword || typeof newPassword !== 'string') {
-      return NextResponse.json({ error: '新密码不得为空' }, { status: 400 });
     }
 
     const username = authInfo.username;
@@ -45,16 +39,29 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 修改密码
+    const body = await request.json().catch(() => null);
+    const { oldPassword, newPassword } = body ?? {};
+    const error = passwordChangeError(oldPassword, newPassword);
+    if (error) return NextResponse.json({ error }, { status: 400 });
+
+    const config = await getConfig({ requireFresh: true });
+    const account = config.UserConfig.Users.find(
+      (u) => u.username === username
+    );
+    if (!account || account.banned) {
+      return NextResponse.json({ error: '账号不可用' }, { status: 403 });
+    }
+    if (!(await db.verifyUser(username, oldPassword))) {
+      return NextResponse.json({ error: '当前密码错误' }, { status: 401 });
+    }
     await db.changePassword(username, newPassword);
 
     return NextResponse.json({ ok: true });
-  } catch (error) {
-    console.error('修改密码失败:', error);
+  } catch {
+    console.error('修改密码失败');
     return NextResponse.json(
       {
         error: '修改密码失败',
-        details: (error as Error).message,
       },
       { status: 500 }
     );

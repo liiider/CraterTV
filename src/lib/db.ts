@@ -206,6 +206,14 @@ export class DbManager {
   }
 
   // ---------- 管理员配置 ----------
+  async acquireCronLock(token: string) {
+    return this.storage.acquireCronLock(token);
+  }
+
+  async renewCronLock(token: string) {
+    return this.storage.renewCronLock(token);
+  }
+
   async getAdminConfig(): Promise<AdminConfig | null> {
     if (typeof (this.storage as any).getAdminConfig === 'function') {
       return (this.storage as any).getAdminConfig();

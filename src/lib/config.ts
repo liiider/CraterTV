@@ -55,6 +55,10 @@ export const API_CONFIG = {
 
 // 在模块加载时根据环境决定配置来源
 let cachedConfig: AdminConfig;
+const CONFIG_TTL_MS = 5 * 60 * 1000;
+let cachedAt = 0;
+let pendingConfig: Promise<AdminConfig> | undefined;
+let revision = 0;
 
 // 从配置文件补充管理员配置
 export function refineConfig(adminConfig: AdminConfig): AdminConfig {
@@ -293,36 +297,45 @@ async function getInitConfig(
 }
 
 export async function getConfig(
-  options: { forceRefresh?: boolean } = {}
+  options: { forceRefresh?: boolean; requireFresh?: boolean } = {}
 ): Promise<AdminConfig> {
-  // 直接使用内存缓存
-  if (cachedConfig && !options.forceRefresh) {
+  if (
+    cachedConfig &&
+    !options.forceRefresh &&
+    !options.requireFresh &&
+    Date.now() - cachedAt < CONFIG_TTL_MS
+  ) {
     return cachedConfig;
   }
-
-  // 读 db
-  let adminConfig: AdminConfig | null = null;
-  let shouldPersistInitialConfig = false;
+  // Share the read, but let each caller decide whether stale data is acceptable.
+  const pending = pendingConfig ?? (pendingConfig = readConfig(revision));
   try {
-    adminConfig = await db.getAdminConfig();
+    return await pending;
   } catch (e) {
-    console.error('获取管理员配置失败:', e);
-    if (cachedConfig) {
+    if (cachedConfig && !options.requireFresh) {
+      console.error('配置刷新失败，继续使用已有缓存');
       return cachedConfig;
     }
     throw e;
+  } finally {
+    if (pendingConfig === pending) pendingConfig = undefined;
   }
+}
 
-  // db 中无配置，执行一次初始化
-  if (adminConfig === null) {
-    adminConfig = await getInitConfig('');
-    shouldPersistInitialConfig = true;
+async function readConfig(startRevision: number): Promise<AdminConfig> {
+  const stored = await db.getAdminConfig();
+  if (revision !== startRevision) return cachedConfig;
+  const config = configSelfCheck(
+    stored === null ? await getInitConfig('') : stored
+  );
+  // A reset/import that finished during the read takes precedence.
+  if (revision !== startRevision) return cachedConfig;
+  if (stored === null) {
+    await db.saveAdminConfig(config);
+    if (revision !== startRevision) return cachedConfig;
   }
-  adminConfig = configSelfCheck(adminConfig);
-  cachedConfig = adminConfig;
-  if (shouldPersistInitialConfig) {
-    await db.saveAdminConfig(cachedConfig);
-  }
+  cachedConfig = config;
+  cachedAt = Date.now();
   return cachedConfig;
 }
 
@@ -449,8 +462,8 @@ export async function resetConfig() {
     originConfig.ConfigFile,
     originConfig.ConfigSubscribtion
   );
-  cachedConfig = adminConfig;
   await db.saveAdminConfig(adminConfig);
+  await setCachedConfig(adminConfig);
 
   return;
 }
@@ -462,6 +475,10 @@ export async function getCacheTime(): Promise<number> {
 
 export async function getAvailableApiSites(user?: string): Promise<ApiSite[]> {
   const config = user ? await getConfigForUser(user) : await getConfig();
+  return sitesForUser(config, user);
+}
+
+function sitesForUser(config: AdminConfig, user?: string): ApiSite[] {
   const allApiSites = config.SourceConfig.filter((s) => !s.disabled);
   const toApiSites = (sites: typeof allApiSites): ApiSite[] =>
     sites.map((s) => ({
@@ -535,6 +552,19 @@ export async function isSafeSearchEnabledForUser(
   // 用户组权限可能由另一个服务实例修改，不能用无过期时间的进程缓存
   // 判断安全搜索，否则解除所有分组后仍可能继续受到旧策略限制。
   const config = await getConfig({ forceRefresh: true });
+  return safeSearchForUser(config, user);
+}
+
+export async function getSearchAccess(user: string) {
+  const owner = user === process.env.USERNAME;
+  const config = await getConfig({ requireFresh: !owner });
+  return {
+    apiSites: sitesForUser(config, user),
+    safeSearchEnabled: !owner && safeSearchForUser(config, user),
+  };
+}
+
+function safeSearchForUser(config: AdminConfig, user: string): boolean {
   const userConfig = config.UserConfig.Users.find((u) => u.username === user);
   if (!userConfig || userConfig.banned || !userConfig.tags?.length) {
     return false;
@@ -552,5 +582,8 @@ export async function isSafeSearchEnabledForUser(
 }
 
 export async function setCachedConfig(config: AdminConfig) {
+  revision++;
+  pendingConfig = undefined;
   cachedConfig = config;
+  cachedAt = Date.now();
 }

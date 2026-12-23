@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
-import { getAvailableApiSites, isSafeSearchEnabledForUser } from '@/lib/config';
+import { getSearchAccess } from '@/lib/config';
 import { safeSearchFromApiSites } from '@/lib/safe-search';
 
 export const runtime = 'nodejs';
@@ -29,10 +29,11 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const [apiSites, safeSearchEnabled] = await Promise.all([
-    getAvailableApiSites(authInfo.username),
-    isSafeSearchEnabledForUser(authInfo.username),
-  ]);
+  const access = await getSearchAccess(authInfo.username).catch(() => null);
+  if (!access) {
+    return NextResponse.json({ error: '暂时无法读取搜索配置' }, { status: 503 });
+  }
+  const { apiSites, safeSearchEnabled } = access;
 
   try {
     const results = await safeSearchFromApiSites(

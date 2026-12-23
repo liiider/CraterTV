@@ -28,6 +28,7 @@ export interface AdminConfig {
     Tags?: {
       name: string;
       enabledApis: string[];
+      dailyBroadcastEnabled?: boolean;
       safeSearchEnabled?: boolean;
       /** @deprecated Kept only to migrate older saved configurations. */
       safeSearchApi?: string;

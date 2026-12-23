@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 
+import { isPosterUrl, isRasterImage } from '@/lib/proxy-guard';
+
 export const runtime = 'nodejs';
 
 // OrionTV 兼容接口
@@ -11,8 +13,16 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Missing image URL' }, { status: 400 });
   }
 
+  if (!isPosterUrl(imageUrl)) {
+    return NextResponse.json(
+      { error: 'Unsupported poster URL' },
+      { status: 400 }
+    );
+  }
   try {
     const imageResponse = await fetch(imageUrl, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
       headers: {
         Referer: 'https://movie.douban.com/',
         'User-Agent':
@@ -21,13 +31,18 @@ export async function GET(request: Request) {
     });
 
     if (!imageResponse.ok) {
+      await imageResponse.body?.cancel();
       return NextResponse.json(
-        { error: imageResponse.statusText },
-        { status: imageResponse.status }
+        { error: 'Poster unavailable' },
+        { status: 502 }
       );
     }
 
     const contentType = imageResponse.headers.get('content-type');
+    if (!isRasterImage(contentType)) {
+      await imageResponse.body?.cancel();
+      return NextResponse.json({ error: 'Unsupported image' }, { status: 415 });
+    }
 
     if (!imageResponse.body) {
       return NextResponse.json(
@@ -38,6 +53,7 @@ export async function GET(request: Request) {
 
     // 创建响应头
     const headers = new Headers();
+    headers.set('X-Content-Type-Options', 'nosniff');
     if (contentType) {
       headers.set('Content-Type', contentType);
     }

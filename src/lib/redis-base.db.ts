@@ -3,6 +3,7 @@
 import { createClient, RedisClientType } from 'redis';
 
 import { AdminConfig } from './admin.types';
+import { CRON_KEY, CRON_TTL_SECONDS, RENEW_CRON } from './cron-lock';
 import { hashPassword, isHashed, verifyPassword } from './password';
 import { Favorite, IStorage, PlayRecord, SkipConfig } from './types';
 
@@ -149,6 +150,20 @@ export abstract class BaseRedisStorage implements IStorage {
   constructor(config: RedisConnectionConfig, globalSymbol: symbol) {
     this.client = createRedisClient(config, globalSymbol);
     this.withRetry = createRetryWrapper(config.clientName, () => this.client);
+  }
+
+  async acquireCronLock(token: string) {
+    const result = await this.client.set(CRON_KEY, token, {
+      NX: true, EX: CRON_TTL_SECONDS,
+    });
+    return result === 'OK';
+  }
+
+  async renewCronLock(token: string) {
+    const result = await this.client.eval(RENEW_CRON, {
+      keys: [CRON_KEY], arguments: [token, String(CRON_TTL_SECONDS)],
+    });
+    return result === 1;
   }
 
   // ---------- 播放记录 ----------

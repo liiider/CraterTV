@@ -437,6 +437,7 @@ export async function POST(request: NextRequest) {
           sourceKeys
         );
         const normalizedSafeSearchEnabled = safeSearchEnabled === true;
+        const dailyBroadcastEnabled = body.dailyBroadcastEnabled === true;
 
         switch (groupAction) {
           case 'add': {
@@ -451,6 +452,7 @@ export async function POST(request: NextRequest) {
               name: groupName,
               enabledApis: normalizedEnabledApis,
               safeSearchEnabled: normalizedSafeSearchEnabled,
+              dailyBroadcastEnabled,
             });
             break;
           }
@@ -468,6 +470,8 @@ export async function POST(request: NextRequest) {
               normalizedEnabledApis;
             adminConfig.UserConfig.Tags[groupIndex].safeSearchEnabled =
               normalizedSafeSearchEnabled;
+            adminConfig.UserConfig.Tags[groupIndex].dailyBroadcastEnabled =
+              dailyBroadcastEnabled;
             delete adminConfig.UserConfig.Tags[groupIndex].safeSearchApi;
             adminConfig.UserConfig.Users.filter((user) =>
               user.tags?.includes(groupName)

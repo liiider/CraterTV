@@ -1,5 +1,11 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+
+import type { DoubanItem } from '@/lib/types';
+
+export const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
 export interface BangumiCalendarData {
   weekday: {
     en: string;
@@ -22,16 +28,90 @@ export interface BangumiCalendarData {
   }[];
 }
 
-export async function GetBangumiCalendarData(): Promise<BangumiCalendarData[]> {
-  const response = await fetch('/api/bangumi/calendar');
-  if (!response.ok) {
-    throw new Error(`获取番剧日历失败: HTTP ${response.status}`);
-  }
-  const data = await response.json();
-  const filteredData = data.map((item: BangumiCalendarData) => ({
-    ...item,
-    items: item.items.filter(bangumiItem => bangumiItem.images)
-  }));
+export function dailyItems(
+  calendar: BangumiCalendarData[],
+  day = weekdays[new Date().getDay()]
+): DoubanItem[] {
+  const items = calendar.find((entry) => entry?.weekday?.en === day)?.items;
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((item) => {
+    const title = item?.name_cn || item?.name;
+    const images = item?.images;
+    const poster =
+      images?.large ||
+      images?.common ||
+      images?.medium ||
+      images?.small ||
+      images?.grid;
+    if (
+      typeof title !== 'string' ||
+      !title.trim() ||
+      typeof poster !== 'string' ||
+      !/^https?:\/\//i.test(poster) ||
+      !Number.isSafeInteger(item.id)
+    )
+      return [];
+    return [
+      {
+        id: String(item.id),
+        title,
+        poster,
+        rate:
+          typeof item.rating?.score === 'number'
+            ? item.rating.score.toFixed(1)
+            : '',
+        year:
+          typeof item.air_date === 'string'
+            ? item.air_date.match(/^\d{4}/)?.[0] || ''
+            : '',
+      },
+    ];
+  });
+}
 
-  return filteredData;
+export function useBangumiCalendar(active: boolean) {
+  const [calendar, setCalendar] = useState<
+    BangumiCalendarData[] | 'unavailable' | null
+  >(null);
+
+  useEffect(() => {
+    if (!active) {
+      setCalendar(null);
+      return;
+    }
+    const controller = new AbortController();
+    async function load(): Promise<typeof calendar> {
+      const response = await fetch('/api/bangumi/calendar', {
+        method: 'POST',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (response.status === 403) return null;
+      if (
+        response.status === 502 &&
+        (await response.json()).dailyBroadcastEnabled === true
+      ) {
+        return 'unavailable';
+      }
+      if (!response.ok)
+        throw new Error(`番剧日历请求失败 (${response.status})`);
+      const data = await response.json();
+      if (!Array.isArray(data)) throw new Error('番剧日历格式错误');
+      return data;
+    }
+    load()
+      .then((data) => {
+        if (!controller.signal.aborted) setCalendar(data);
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        // 日历不可用时保留原有豆瓣推荐。
+        setCalendar(null);
+        // eslint-disable-next-line no-console
+        console.warn('无法加载每日放送', error);
+      });
+    return () => controller.abort();
+  }, [active]);
+
+  return active ? calendar : null;
 }

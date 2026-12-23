@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
+import { isRasterImage } from '@/lib/proxy-guard';
 
 export const runtime = 'nodejs';
 
@@ -38,6 +39,10 @@ export async function GET(request: Request) {
     }
 
     const contentType = imageResponse.headers.get('content-type');
+    if (!isRasterImage(contentType)) {
+      await imageResponse.body?.cancel();
+      return NextResponse.json({ error: 'Unsupported image' }, { status: 415 });
+    }
 
     if (!imageResponse.body) {
       return NextResponse.json(
@@ -48,6 +53,7 @@ export async function GET(request: Request) {
 
     // 创建响应头
     const headers = new Headers();
+    headers.set('X-Content-Type-Options', 'nosniff');
     if (contentType) {
       headers.set('Content-Type', contentType);
     }

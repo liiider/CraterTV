@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
+import { passwordChangeError } from '@/lib/request-guards';
 import { CURRENT_VERSION } from '@/lib/version';
 import { checkForUpdates, UpdateStatus } from '@/lib/version_check';
 
@@ -101,6 +102,7 @@ export const UserMenu: React.FC = () => {
   ];
 
   // 修改密码相关状态
+  const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordLoading, setPasswordLoading] = useState(false);
@@ -286,6 +288,7 @@ export const UserMenu: React.FC = () => {
   const handleChangePassword = () => {
     setIsOpen(false);
     setIsChangePasswordOpen(true);
+    setOldPassword('');
     setNewPassword('');
     setConfirmPassword('');
     setPasswordError('');
@@ -293,6 +296,7 @@ export const UserMenu: React.FC = () => {
 
   const handleCloseChangePassword = () => {
     setIsChangePasswordOpen(false);
+    setOldPassword('');
     setNewPassword('');
     setConfirmPassword('');
     setPasswordError('');
@@ -302,8 +306,9 @@ export const UserMenu: React.FC = () => {
     setPasswordError('');
 
     // 验证密码
-    if (!newPassword) {
-      setPasswordError('新密码不得为空');
+    const error = passwordChangeError(oldPassword, newPassword);
+    if (error) {
+      setPasswordError(error);
       return;
     }
 
@@ -321,6 +326,7 @@ export const UserMenu: React.FC = () => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
+          oldPassword,
           newPassword,
         }),
       });
@@ -333,7 +339,7 @@ export const UserMenu: React.FC = () => {
       }
 
       // 修改成功，关闭弹窗并登出
-      setIsChangePasswordOpen(false);
+      handleCloseChangePassword();
       await handleLogout();
     } catch (error) {
       setPasswordError('网络错误，请稍后重试');
@@ -1015,7 +1021,12 @@ export const UserMenu: React.FC = () => {
       />
 
       {/* 修改密码面板 */}
-      <div className='fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-md bg-theme-surface rounded-xl shadow-xl z-[1001] overflow-hidden'>
+      <div
+        role='dialog'
+        aria-label='修改密码'
+        aria-modal='true'
+        className='fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-md max-h-[90dvh] bg-theme-surface rounded-xl shadow-xl z-[1001] overflow-y-auto'
+      >
         {/* 内容容器 - 独立的滚动区域 */}
         <div
           className='h-full p-6'
@@ -1043,16 +1054,46 @@ export const UserMenu: React.FC = () => {
           </div>
 
           {/* 表单 */}
-          <div className='space-y-4'>
+          <form
+            id='change-password'
+            className='space-y-4'
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!passwordLoading) void handleSubmitChangePassword();
+            }}
+          >
+            <div>
+              <label
+                htmlFor='current-password'
+                className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'
+              >
+                当前密码
+              </label>
+              <input
+                id='current-password'
+                autoComplete='current-password'
+                type='password'
+                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-theme-primary focus:border-transparent transition-colors bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400'
+                placeholder='请输入当前密码'
+                value={oldPassword}
+                onChange={(e) => setOldPassword(e.target.value)}
+                disabled={passwordLoading}
+              />
+            </div>
             {/* 新密码输入 */}
             <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
+              <label
+                htmlFor='new-password'
+                className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'
+              >
                 新密码
               </label>
               <input
+                id='new-password'
+                autoComplete='new-password'
                 type='password'
                 className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-theme-primary focus:border-transparent transition-colors bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400'
-                placeholder='请输入新密码'
+                placeholder='请输入新密码，至少 6 个字符'
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 disabled={passwordLoading}
@@ -1061,10 +1102,15 @@ export const UserMenu: React.FC = () => {
 
             {/* 确认密码输入 */}
             <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
+              <label
+                htmlFor='confirm-password'
+                className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'
+              >
                 确认密码
               </label>
               <input
+                id='confirm-password'
+                autoComplete='new-password'
                 type='password'
                 className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-theme-primary focus:border-transparent transition-colors bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400'
                 placeholder='请再次输入新密码'
@@ -1076,11 +1122,14 @@ export const UserMenu: React.FC = () => {
 
             {/* 错误信息 */}
             {passwordError && (
-              <div className='text-red-500 text-sm bg-red-50 dark:bg-red-900/20 p-3 rounded-md border border-red-200 dark:border-red-800'>
+              <div
+                role='alert'
+                className='text-red-700 dark:text-red-300 text-sm bg-red-50 dark:bg-red-900/20 p-3 rounded-md border border-red-200 dark:border-red-800'
+              >
                 {passwordError}
               </div>
             )}
-          </div>
+          </form>
 
           {/* 操作按钮 */}
           <div className='flex gap-3 mt-6 pt-4 border-t border-gray-200 dark:border-gray-700'>
@@ -1092,9 +1141,15 @@ export const UserMenu: React.FC = () => {
               取消
             </button>
             <button
-              onClick={handleSubmitChangePassword}
+              type='submit'
+              form='change-password'
               className='flex-1 px-4 py-2 text-sm font-medium text-white bg-theme-primary hover:bg-theme-primary-hover rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
-              disabled={passwordLoading || !newPassword || !confirmPassword}
+              disabled={
+                passwordLoading ||
+                !oldPassword ||
+                !newPassword ||
+                !confirmPassword
+              }
             >
               {passwordLoading ? '修改中...' : '确认修改'}
             </button>

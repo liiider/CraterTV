@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server';
 import { ReadableStream } from 'stream/web';
 import { TextDecoder, TextEncoder } from 'util';
 
-import { getAvailableApiSites, isSafeSearchEnabledForUser } from '@/lib/config';
+import { getSearchAccess } from '@/lib/config';
 import { searchCanonicalTitlesFromDouban } from '@/lib/douban-search';
 import { searchFromApi } from '@/lib/downstream';
 
@@ -23,8 +23,7 @@ jest.mock('@/lib/auth', () => ({
   getAuthInfoFromCookie: () => ({ username: 'viewer' }),
 }));
 jest.mock('@/lib/config', () => ({
-  getAvailableApiSites: jest.fn(),
-  isSafeSearchEnabledForUser: jest.fn(),
+  getSearchAccess: jest.fn(),
 }));
 jest.mock('@/lib/downstream', () => ({ searchFromApi: jest.fn() }));
 jest.mock('@/lib/douban-search', () => ({
@@ -64,8 +63,12 @@ const readEvent = async (reader: ReadableStreamDefaultReader<Uint8Array>) =>
 describe('streaming search', () => {
   beforeEach(() => {
     jest.resetAllMocks();
-    jest.mocked(getAvailableApiSites).mockResolvedValue([backup, dytt]);
-    jest.mocked(isSafeSearchEnabledForUser).mockResolvedValue(false);
+    jest
+      .mocked(getSearchAccess)
+      .mockResolvedValue({
+        apiSites: [backup, dytt],
+        safeSearchEnabled: false,
+      });
   });
 
   it('starts the preferred source first without stalling a faster backup', async () => {
@@ -94,8 +97,9 @@ describe('streaming search', () => {
   });
 
   it('only streams already trusted first-page results and counts each source once', async () => {
-    jest.mocked(getAvailableApiSites).mockResolvedValue([dytt]);
-    jest.mocked(isSafeSearchEnabledForUser).mockResolvedValue(true);
+    jest
+      .mocked(getSearchAccess)
+      .mockResolvedValue({ apiSites: [dytt], safeSearchEnabled: true });
     jest.mocked(searchCanonicalTitlesFromDouban).mockResolvedValue([]);
     const unsafe = { ...item, id: '2', douban_id: 0 };
     jest
@@ -122,8 +126,9 @@ describe('streaming search', () => {
   });
 
   it('sends an exact title only after validation, ahead of unrelated slow checks', async () => {
-    jest.mocked(getAvailableApiSites).mockResolvedValue([dytt]);
-    jest.mocked(isSafeSearchEnabledForUser).mockResolvedValue(true);
+    jest
+      .mocked(getSearchAccess)
+      .mockResolvedValue({ apiSites: [dytt], safeSearchEnabled: true });
     const exact = { ...item, title: 'test', douban_id: 0 };
     const other = { ...item, id: '2', douban_id: 0 };
     let finish!: () => void;
@@ -157,12 +162,13 @@ describe('streaming search', () => {
   });
 
   it('stops scheduling additional sites when the client disconnects', async () => {
-    jest.mocked(getAvailableApiSites).mockResolvedValue(
-      Array.from({ length: 24 }, (_, index) => ({
+    jest.mocked(getSearchAccess).mockResolvedValue({
+      apiSites: Array.from({ length: 24 }, (_, index) => ({
         ...backup,
         key: String(index),
-      }))
-    );
+      })),
+      safeSearchEnabled: false,
+    });
     jest.mocked(searchFromApi).mockImplementation(
       (_site, _q, options) =>
         new Promise((resolve) => {

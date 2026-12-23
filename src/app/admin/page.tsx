@@ -371,6 +371,42 @@ interface UserConfigProps {
   refreshConfig: () => Promise<void>;
 }
 
+type UserGroup = NonNullable<AdminConfig['UserConfig']['Tags']>[number];
+
+const emptyGroup = {
+  name: '',
+  enabledApis: [] as string[],
+  dailyBroadcastEnabled: false,
+  safeSearchEnabled: false,
+};
+
+function DailyBroadcastOption({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  return (
+    <label className='flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 p-4 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800'>
+      <input
+        type='checkbox'
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+        className='mt-0.5 rounded border-gray-300 text-theme-primary focus:ring-theme-primary dark:border-gray-600 dark:bg-gray-700'
+      />
+      <span>
+        <span className='block text-sm font-medium text-gray-900 dark:text-gray-100'>
+          开放动漫「每日放送」
+        </span>
+        <span className='mt-1 block text-xs leading-5 text-gray-600 dark:text-gray-400'>
+          在首页显示「今日新番」，在动漫页显示每周排期。未分组用户默认可见，播放仍使用已授权的视频源。
+        </span>
+      </span>
+    </label>
+  );
+}
+
 const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
   const { alertModal, showAlert, hideAlert } = useAlertModal();
   const { isLoading, withLoading } = useLoadingState();
@@ -387,17 +423,8 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
     username: '',
     password: '',
   });
-  const [newUserGroup, setNewUserGroup] = useState({
-    name: '',
-    enabledApis: [] as string[],
-    safeSearchEnabled: false,
-  });
-  const [editingUserGroup, setEditingUserGroup] = useState<{
-    name: string;
-    enabledApis: string[];
-    safeSearchEnabled?: boolean;
-    safeSearchApi?: string;
-  } | null>(null);
+  const [newUserGroup, setNewUserGroup] = useState(emptyGroup);
+  const [editingUserGroup, setEditingUserGroup] = useState<UserGroup | null>(null);
   const [showConfigureApisModal, setShowConfigureApisModal] = useState(false);
   const [selectedUser, setSelectedUser] = useState<{
     username: string;
@@ -498,7 +525,8 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
     action: 'add' | 'edit' | 'delete',
     groupName: string,
     enabledApis?: string[],
-    safeSearchEnabled?: boolean
+    safeSearchEnabled?: boolean,
+    dailyBroadcastEnabled?: boolean
   ) => {
     return withLoading(`userGroup_${action}_${groupName}`, async () => {
       try {
@@ -511,6 +539,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
             groupName,
             enabledApis,
             safeSearchEnabled,
+            dailyBroadcastEnabled,
           }),
         });
 
@@ -522,11 +551,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
         await refreshConfig();
 
         if (action === 'add') {
-          setNewUserGroup({
-            name: '',
-            enabledApis: [],
-            safeSearchEnabled: false,
-          });
+          setNewUserGroup(emptyGroup);
           setShowAddUserGroupForm(false);
         } else if (action === 'edit') {
           setEditingUserGroup(null);
@@ -554,7 +579,8 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
       'add',
       newUserGroup.name,
       newUserGroup.enabledApis,
-      newUserGroup.safeSearchEnabled
+      newUserGroup.safeSearchEnabled,
+      newUserGroup.dailyBroadcastEnabled
     );
   };
 
@@ -564,7 +590,8 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
       'edit',
       editingUserGroup.name,
       editingUserGroup.enabledApis,
-      editingUserGroup.safeSearchEnabled
+      editingUserGroup.safeSearchEnabled,
+      editingUserGroup.dailyBroadcastEnabled
     );
   };
 
@@ -597,12 +624,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
     }
   };
 
-  const handleStartEditUserGroup = (group: {
-    name: string;
-    enabledApis: string[];
-    safeSearchEnabled?: boolean;
-    safeSearchApi?: string;
-  }) => {
+  const handleStartEditUserGroup = (group: UserGroup) => {
     setEditingUserGroup({
       ...group,
       safeSearchEnabled:
@@ -994,6 +1016,11 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
                 >
                   <td className='px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900 dark:text-gray-100'>
                     {group.name}
+                    {group.dailyBroadcastEnabled === true && (
+                      <span className='ml-2 rounded-md bg-theme-primary/10 px-2 py-1 text-xs text-theme-primary'>
+                        每日放送
+                      </span>
+                    )}
                   </td>
                   <td className='px-6 py-4 whitespace-nowrap'>
                     <div className='flex items-center space-x-2'>
@@ -1715,11 +1742,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
             className='fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'
             onClick={() => {
               setShowAddUserGroupForm(false);
-              setNewUserGroup({
-                name: '',
-                enabledApis: [],
-                safeSearchEnabled: false,
-              });
+              setNewUserGroup(emptyGroup);
             }}
           >
             <div
@@ -1734,11 +1757,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
                   <button
                     onClick={() => {
                       setShowAddUserGroupForm(false);
-                      setNewUserGroup({
-                        name: '',
-                        enabledApis: [],
-                        safeSearchEnabled: false,
-                      });
+                      setNewUserGroup(emptyGroup);
                     }}
                     className='text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors'
                   >
@@ -1859,6 +1878,12 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
                     </div>
                   </div>
 
+                  <DailyBroadcastOption
+                    checked={newUserGroup.dailyBroadcastEnabled}
+                    onChange={(dailyBroadcastEnabled) =>
+                      setNewUserGroup((prev) => ({ ...prev, dailyBroadcastEnabled }))
+                    }
+                  />
                   <label className='flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 p-4 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800'>
                     <input
                       type='checkbox'
@@ -1886,11 +1911,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
                     <button
                       onClick={() => {
                         setShowAddUserGroupForm(false);
-                        setNewUserGroup({
-                          name: '',
-                          enabledApis: [],
-                          safeSearchEnabled: false,
-                        });
+                        setNewUserGroup(emptyGroup);
                       }}
                       className={`px-6 py-2.5 text-sm font-medium ${buttonStyles.secondary}`}
                     >
@@ -2052,6 +2073,14 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
                     </div>
                   </div>
 
+                  <DailyBroadcastOption
+                    checked={editingUserGroup.dailyBroadcastEnabled === true}
+                    onChange={(dailyBroadcastEnabled) =>
+                      setEditingUserGroup((prev) =>
+                        prev ? { ...prev, dailyBroadcastEnabled } : null
+                      )
+                    }
+                  />
                   <label className='flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 p-4 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800'>
                     <input
                       type='checkbox'

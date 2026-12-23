@@ -38,6 +38,11 @@ const intervalId = setInterval(() => {
     if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
       console.log('Server is up, stop polling.');
       clearInterval(intervalId);
+      if (!process.env.CRON_SECRET || !process.env.NEXT_PUBLIC_STORAGE_TYPE ||
+          process.env.NEXT_PUBLIC_STORAGE_TYPE === 'localstorage') {
+        console.log('Scheduled refresh disabled');
+        return;
+      }
 
       setTimeout(() => {
         // 服务器启动后，立即执行一次 cron 任务
@@ -58,12 +63,13 @@ const intervalId = setInterval(() => {
 
 // 执行 cron 任务的函数
 function executeCronJob() {
-  const cronUrl = `http://${process.env.HOSTNAME || 'localhost'}:${process.env.PORT || 3000
-    }/api/cron`;
+  const cronUrl = `http://127.0.0.1:${process.env.PORT || 3000}/api/cron`;
 
   console.log(`Executing cron job: ${cronUrl}`);
 
-  const req = http.get(cronUrl, (res) => {
+  const req = http.get(cronUrl, {
+    headers: { Authorization: 'Bearer ' + process.env.CRON_SECRET },
+  }, (res) => {
     let data = '';
 
     res.on('data', (chunk) => {
@@ -83,7 +89,7 @@ function executeCronJob() {
     console.error('Error executing cron job:', err);
   });
 
-  req.setTimeout(30000, () => {
+  req.setTimeout(15 * 60 * 1000, () => {
     console.error('Cron job timeout');
     req.destroy();
   });

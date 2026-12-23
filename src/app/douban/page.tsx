@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { dailyItems, useBangumiCalendar, weekdays } from '@/lib/bangumi.client';
 import {
   getDoubanCategories,
   getDoubanList,
@@ -42,6 +43,10 @@ function DoubanPageClient() {
   });
 
   const type = searchParams.get('type') || 'movie';
+  const calendar = useBangumiCalendar(type === 'anime');
+  const [weekday, setWeekday] = useState(() => weekdays[new Date().getDay()]);
+  const animeTab = searchParams.get('tab');
+  const selectedAnimeTab = useRef(false);
 
   // 获取 runtimeConfig 中的自定义分类数据
   const [customCategories, setCustomCategories] = useState<
@@ -61,6 +66,8 @@ function DoubanPageClient() {
     if (type === 'show') return 'show';
     return '全部';
   });
+  const daily = calendar !== null && primarySelection === '每日放送';
+  const items = daily && Array.isArray(calendar) ? dailyItems(calendar, weekday) : doubanData;
 
   // MultiLevelSelector 状态
   const [multiLevelValues, setMultiLevelValues] = useState<
@@ -351,7 +358,7 @@ function DoubanPageClient() {
   // 只在选择器准备好后才加载数据
   useEffect(() => {
     // 只有在选择器准备好时才开始加载
-    if (!selectorsReady) {
+    if (!selectorsReady || daily) {
       return;
     }
 
@@ -373,6 +380,7 @@ function DoubanPageClient() {
     };
   }, [
     selectorsReady,
+    daily,
     type,
     primarySelection,
     secondarySelection,
@@ -382,7 +390,7 @@ function DoubanPageClient() {
 
   // 单独处理 currentPage 变化（加载更多）
   useEffect(() => {
-    if (currentPage > 0) {
+    if (!daily && currentPage > 0) {
       const fetchMoreData = async () => {
         // 创建当前参数的快照
         const requestSnapshot = {
@@ -493,6 +501,7 @@ function DoubanPageClient() {
       fetchMoreData();
     }
   }, [
+    daily,
     currentPage,
     type,
     primarySelection,
@@ -504,7 +513,7 @@ function DoubanPageClient() {
   // 设置滚动监听
   useEffect(() => {
     // 如果没有更多数据或正在加载，则不设置监听
-    if (!hasMore || isLoadingMore || loading) {
+    if (daily || !hasMore || isLoadingMore || loading) {
       return;
     }
 
@@ -530,7 +539,7 @@ function DoubanPageClient() {
         observerRef.current.disconnect();
       }
     };
-  }, [hasMore, isLoadingMore, loading]);
+  }, [daily, hasMore, isLoadingMore, loading]);
 
   // 处理选择器变化
   const handlePrimaryChange = useCallback(
@@ -583,6 +592,18 @@ function DoubanPageClient() {
     },
     [primarySelection, type, customCategories]
   );
+
+  useEffect(() => {
+    selectedAnimeTab.current = false;
+    setWeekday(weekdays[new Date().getDay()]);
+  }, [type, animeTab]);
+
+  // 日历可能晚于豆瓣返回，不覆盖用户已手动选择的分类。
+  useEffect(() => {
+    if (type === 'anime' && !selectedAnimeTab.current) {
+      handlePrimaryChange(Array.isArray(calendar) && animeTab !== 'series' ? '每日放送' : '番剧');
+    }
+  }, [type, calendar, animeTab, handlePrimaryChange]);
 
   const handleSecondaryChange = useCallback(
     (value: string) => {
@@ -645,6 +666,7 @@ function DoubanPageClient() {
   };
 
   const getPageDescription = () => {
+    if (daily) return '来自 Bangumi 番组计划的放送排期，实际更新以视频源为准';
     return '来自豆瓣的精选内容';
   };
 
@@ -679,7 +701,12 @@ function DoubanPageClient() {
                 type={type as 'movie' | 'tv' | 'show' | 'anime'}
                 primarySelection={primarySelection}
                 secondarySelection={secondarySelection}
-                onPrimaryChange={handlePrimaryChange}
+                onPrimaryChange={(value) => {
+                  selectedAnimeTab.current = true;
+                  handlePrimaryChange(value);
+                }}
+                weekday={weekday}
+                onWeekdayChange={calendar ? setWeekday : undefined}
                 onSecondaryChange={handleSecondaryChange}
                 onMultiLevelChange={handleMultiLevelChange}
               />
@@ -700,7 +727,11 @@ function DoubanPageClient() {
         {/* 内容展示区域 */}
         <div className='max-w-[95%] mx-auto mt-8 overflow-visible'>
           {/* 内容网格 */}
-          {loading || !selectorsReady ? (
+          {daily && calendar === 'unavailable' ? (
+            <p role='status' className='py-8 text-center text-gray-500 dark:text-gray-400'>
+              暂时无法获取放送排期，请稍后刷新或切换到「番剧」。
+            </p>
+          ) : (!daily && loading) || !selectorsReady ? (
             // 显示骨架屏
             <div className='justify-start grid grid-cols-3 gap-x-2 gap-y-12 px-0 sm:px-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-x-8 sm:gap-y-20'>
               {skeletonData.map((index) => (
@@ -710,7 +741,7 @@ function DoubanPageClient() {
           ) : (
             // 显示实际数据
             <VirtualGrid
-              items={doubanData}
+              items={items}
               className='grid-cols-3 gap-x-2 px-0 sm:px-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-x-8'
               rowGapClass='pb-12 sm:pb-20'
               estimateRowHeight={320}
@@ -718,6 +749,7 @@ function DoubanPageClient() {
                 <div key={`${item.title}-${index}`} className='w-full'>
                   <VideoCard
                     from='douban'
+                    isBangumi={daily}
                     title={item.title}
                     poster={item.poster}
                     douban_id={Number(item.id)}
@@ -731,7 +763,7 @@ function DoubanPageClient() {
           )}
 
           {/* 加载更多指示器 */}
-          {hasMore && !loading && (
+          {!daily && hasMore && !loading && (
             <div
               ref={(el) => {
                 if (el && el.offsetParent !== null) {
@@ -752,12 +784,12 @@ function DoubanPageClient() {
           )}
 
           {/* 没有更多数据提示 */}
-          {!hasMore && doubanData.length > 0 && (
+          {!daily && !hasMore && doubanData.length > 0 && (
             <div className='text-center text-gray-500 py-8'>已加载全部内容</div>
           )}
 
           {/* 空状态 */}
-          {!loading && doubanData.length === 0 && (
+          {(daily ? calendar !== 'unavailable' : !loading) && items.length === 0 && (
             <div className='text-center text-gray-500 py-8'>暂无相关内容</div>
           )}
         </div>

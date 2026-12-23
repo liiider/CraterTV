@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server';
 
-import { getAvailableApiSites, isSafeSearchEnabledForUser } from '@/lib/config';
+import { getSearchAccess } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
 
 import { GET } from '@/app/api/search/suggestions/route';
@@ -12,8 +12,7 @@ jest.mock('@/lib/auth', () => ({
   getAuthInfoFromCookie: () => ({ username: 'viewer' }),
 }));
 jest.mock('@/lib/config', () => ({
-  getAvailableApiSites: jest.fn(),
-  isSafeSearchEnabledForUser: jest.fn(),
+  getSearchAccess: jest.fn(),
 }));
 jest.mock('@/lib/downstream', () => ({ searchFromApi: jest.fn() }));
 jest.mock('@/lib/douban-search', () => ({
@@ -45,7 +44,9 @@ const request = {
 describe('search suggestions', () => {
   beforeEach(() => {
     jest.resetAllMocks();
-    jest.mocked(getAvailableApiSites).mockResolvedValue([site]);
+    jest
+      .mocked(getSearchAccess)
+      .mockResolvedValue({ apiSites: [site], safeSearchEnabled: false });
     jest.mocked(searchFromApi).mockResolvedValue(results);
   });
 
@@ -61,7 +62,9 @@ describe('search suggestions', () => {
   });
 
   it('only suggests titles cleared for the current user', async () => {
-    jest.mocked(isSafeSearchEnabledForUser).mockResolvedValue(true);
+    jest
+      .mocked(getSearchAccess)
+      .mockResolvedValue({ apiSites: [site], safeSearchEnabled: true });
     const data = await (await GET(request)).json();
     expect(data.suggestions).toEqual([
       { text: '星河 2', type: 'exact', score: 2 },

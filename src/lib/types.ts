@@ -65,6 +65,8 @@ export interface IStorage {
   getAllUsers(): Promise<string[]>;
 
   // 管理员配置相关
+  acquireCronLock(token: string): Promise<boolean>;
+  renewCronLock(token: string): Promise<boolean>;
   getAdminConfig(): Promise<AdminConfig | null>;
   setAdminConfig(config: AdminConfig): Promise<void>;
 

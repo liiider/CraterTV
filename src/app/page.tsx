@@ -6,7 +6,7 @@ import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { Suspense, useEffect, useState } from 'react';
 
-// 客户端收藏 API
+import { dailyItems, useBangumiCalendar } from '@/lib/bangumi.client';
 import {
   clearAllFavorites,
   getAllFavorites,
@@ -32,6 +32,8 @@ function HomeClient() {
     null
   );
   const [hotAnimes, setHotAnimes] = useState<DoubanItem[] | null>(null);
+  const calendar = useBangumiCalendar(activeTab === 'home');
+  const today = Array.isArray(calendar) ? dailyItems(calendar) : [];
   const { announcement } = useSite();
 
   const [showAnnouncement, setShowAnnouncement] = useState(false);
@@ -324,6 +326,38 @@ function HomeClient() {
                 </ScrollableRow>
               </section>
 
+              {today.length > 0 && (
+                <section className='mb-8'>
+                  <div className='mb-4 flex items-center justify-between'>
+                    <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
+                      今日新番
+                    </h2>
+                    <Link
+                      href='/douban?type=anime'
+                      className='flex items-center text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                    >
+                      每日放送
+                      <ChevronRight className='w-4 h-4 ml-1' />
+                    </Link>
+                  </div>
+                  <ScrollableRow>
+                    {today.map((anime) => (
+                      <div key={anime.id} className='min-w-[96px] w-24 sm:min-w-[180px] sm:w-44'>
+                        <VideoCard
+                          from='douban'
+                          isBangumi
+                          title={anime.title}
+                          poster={anime.poster}
+                          douban_id={Number(anime.id)}
+                          rate={anime.rate}
+                          year={anime.year}
+                        />
+                      </div>
+                    ))}
+                  </ScrollableRow>
+                </section>
+              )}
+
               {/* 动画推荐 */}
               <section className='mb-8'>
                 <div className='mb-4 flex items-center justify-between'>
@@ -331,7 +365,7 @@ function HomeClient() {
                     动画推荐
                   </h2>
                   <Link
-                    href='/douban?type=anime'
+                    href='/douban?type=anime&tab=series'
                     className='flex items-center text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
                   >
                     查看更多

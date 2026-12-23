@@ -3,7 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
-import { getAvailableApiSites, isSafeSearchEnabledForUser } from '@/lib/config';
+import { getSearchAccess } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
 import {
   createSafeSearchResultVerifier,
@@ -67,10 +67,7 @@ async function generateSuggestions(
 > {
   const queryLower = query.toLowerCase();
 
-  const [apiSites, safe] = await Promise.all([
-    getAvailableApiSites(username),
-    isSafeSearchEnabledForUser(username),
-  ]);
+  const { apiSites, safeSearchEnabled: safe } = await getSearchAccess(username);
   let realKeywords: string[] = [];
 
   if (apiSites.length > 0) {

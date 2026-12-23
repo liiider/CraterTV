@@ -1,5 +1,16 @@
 import { NextRequest } from 'next/server';
 
+export function shouldSecureCookie(request: NextRequest): boolean {
+  return (
+    request.nextUrl.protocol === 'https:' ||
+    request.headers
+      .get('x-forwarded-proto')
+      ?.split(',')[0]
+      .trim()
+      .toLowerCase() === 'https'
+  );
+}
+
 // 从cookie获取认证信息 (服务端使用)
 export function getAuthInfoFromCookie(request: NextRequest): {
   password?: string;

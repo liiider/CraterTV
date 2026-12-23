@@ -10,8 +10,10 @@ import type { AdminConfig } from '@/lib/admin.types';
 import {
   getConfig,
   getConfigForUser,
+  getSearchAccess,
   isSafeSearchEnabledForUser,
   resetConfig,
+  setCachedConfig,
 } from '@/lib/config';
 import { db } from '@/lib/db';
 
@@ -196,6 +198,62 @@ describe('getConfig cache refresh', () => {
     await expect(isSafeSearchEnabledForUser('ungrouped-viewer')).resolves.toBe(
       false
     );
+  });
+
+  it('coalesces expired reads and never replaces a newer local save', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(100);
+    try {
+      await setCachedConfig(createConfig('old'));
+      clock.mockReturnValue(300101);
+      const fresh = createConfig('saved');
+      let resolve!: (config: AdminConfig) => void;
+      mockedDb.getAdminConfig.mockReturnValueOnce(
+        new Promise((r) => {
+          resolve = r;
+        })
+      );
+      const pending = Promise.all([getConfig(), getConfig()]);
+      expect(mockedDb.getAdminConfig).toHaveBeenCalledTimes(1);
+      await setCachedConfig(fresh);
+      resolve(createConfig('stale'));
+      await expect(pending).resolves.toEqual([fresh, fresh]);
+      await expect(getConfig()).resolves.toBe(fresh);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('uses the same freshly loaded group for search sources and policy', async () => {
+    const fresh = createConfig('new');
+    fresh.UserConfig.Users.push({
+      username: 'reader',
+      role: 'user',
+      banned: false,
+      tags: ['group'],
+      enabledApis: ['a', 'b'],
+    });
+    fresh.UserConfig.Tags = [
+      { name: 'group', enabledApis: ['b'], safeSearchEnabled: true },
+    ];
+    fresh.SourceConfig = ['a', 'b'].map((key) => ({
+      key,
+      name: key,
+      api: 'https://example.invalid',
+      from: 'custom',
+    }));
+    mockedDb.getAdminConfig.mockResolvedValueOnce(fresh);
+    await expect(getSearchAccess('reader')).resolves.toMatchObject({
+      apiSites: [{ key: 'b' }],
+      safeSearchEnabled: true,
+    });
+    expect(mockedDb.getAdminConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not authorize searches from stale data during a failed refresh', async () => {
+    await setCachedConfig(createConfig('cached'));
+    mockedDb.getAdminConfig.mockRejectedValueOnce(new Error('offline'));
+    await expect(getSearchAccess('reader')).rejects.toThrow('offline');
+    expect(mockedDb.saveAdminConfig).not.toHaveBeenCalled();
   });
 
   it('does not rebuild or persist during reset when the database read fails', async () => {

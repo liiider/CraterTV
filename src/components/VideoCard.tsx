@@ -141,6 +141,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
         : 'tv'
       : type;
     const doubanIdQuery =
+      !isBangumi &&
       typeof actualDoubanId === 'number' &&
       Number.isInteger(actualDoubanId) &&
       actualDoubanId > 0
@@ -299,7 +300,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
         }${
           actualQuery ? `&stitle=${encodeURIComponent(actualQuery.trim())}` : ''
         }${
-          from === 'douban' ? '&catalog=douban' : ''
+          from === 'douban' && !isBangumi ? '&catalog=douban' : ''
         }${doubanIdQuery}${handoffQuery}`;
         router.push(url);
       } else if (actualSource && actualId) {
@@ -326,6 +327,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       actualQuery,
       actualSearchType,
       doubanIdQuery,
+      isBangumi,
       createHandoffQuery,
     ]);
 
@@ -348,7 +350,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
           isAggregate ? '&prefer=true' : ''
         }${
           actualQuery ? `&stitle=${encodeURIComponent(actualQuery.trim())}` : ''
-        }${from === 'douban' ? '&catalog=douban' : ''}${doubanIdQuery}`;
+        }${from === 'douban' && !isBangumi ? '&catalog=douban' : ''}${doubanIdQuery}`;
         window.open(url, '_blank');
       } else if (actualSource && actualId) {
         const url = `/play?source=${actualSource}&id=${actualId}&title=${encodeURIComponent(
@@ -371,6 +373,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       actualQuery,
       actualSearchType,
       doubanIdQuery,
+      isBangumi,
     ]);
 
     // 检查搜索结果的收藏状态

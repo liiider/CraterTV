@@ -5,6 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 import MultiLevelSelector from './MultiLevelSelector';
+import WeekdaySelector from './WeekdaySelector';
 
 interface SelectorOption {
   label: string;
@@ -18,6 +19,8 @@ interface DoubanSelectorProps {
   onPrimaryChange: (value: string) => void;
   onSecondaryChange: (value: string) => void;
   onMultiLevelChange?: (values: Record<string, string>) => void;
+  weekday?: string;
+  onWeekdayChange?: (weekday: string) => void;
 }
 
 const DoubanSelector: React.FC<DoubanSelectorProps> = ({
@@ -27,6 +30,8 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
   onPrimaryChange,
   onSecondaryChange,
   onMultiLevelChange,
+  weekday,
+  onWeekdayChange,
 }) => {
   // 为不同的选择器创建独立的refs和状态
   const primaryContainerRef = useRef<HTMLDivElement>(null);
@@ -93,6 +98,7 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
 
   // 动漫一级选择器选项
   const animePrimaryOptions: SelectorOption[] = [
+    ...(onWeekdayChange ? [{ label: '每日放送', value: '每日放送' }] : []),
     { label: '番剧', value: '番剧' },
     { label: '剧场版', value: '剧场版' },
   ];
@@ -258,7 +264,7 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
       );
       return cleanup;
     }
-  }, [primarySelection]);
+  }, [primarySelection, onWeekdayChange]);
 
   // 监听副选择器变化
   useEffect(() => {
@@ -470,10 +476,15 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
 
           <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
             <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
-              筛选
+              {primarySelection === '每日放送' ? '放送日' : '筛选'}
             </span>
             <div className='overflow-x-auto'>
-              {(primarySelection || animePrimaryOptions[0].value) ===
+              {primarySelection === '每日放送' && weekday && onWeekdayChange ? (
+                <WeekdaySelector
+                  selectedWeekday={weekday}
+                  onWeekdayChange={onWeekdayChange}
+                />
+              ) : (primarySelection || animePrimaryOptions[0].value) ===
               '番剧' ? (
                 <MultiLevelSelector
                   key={`anime-tv-${primarySelection}`}

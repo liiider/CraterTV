@@ -3,6 +3,7 @@
 import { Redis } from '@upstash/redis';
 
 import { AdminConfig } from './admin.types';
+import { CRON_KEY, CRON_TTL_SECONDS, RENEW_CRON } from './cron-lock';
 import { hashPassword, isHashed, verifyPassword } from './password';
 import { Favorite, IStorage, PlayRecord, SkipConfig } from './types';
 
@@ -59,6 +60,20 @@ export class UpstashRedisStorage implements IStorage {
 
   constructor() {
     this.client = getUpstashRedisClient();
+  }
+
+  async acquireCronLock(token: string) {
+    const result = await this.client.set(CRON_KEY, token, {
+      nx: true, ex: CRON_TTL_SECONDS,
+    });
+    return result === 'OK';
+  }
+
+  async renewCronLock(token: string) {
+    const result = await this.client.eval(RENEW_CRON, [CRON_KEY], [
+      token, String(CRON_TTL_SECONDS),
+    ]);
+    return result === 1;
   }
 
   // ---------- 播放记录 ----------
