@@ -11,6 +11,20 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '1.6.3',
+    date: '2026-12-26',
+    added: [
+      // 无新增内容
+    ],
+    changed: [
+      '仅当搜索请求的网络出口被识别为中国大陆时，搜索和自动播放才优先选择电影天堂。其他地区或无法识别地区时，电影天堂与其他片源同等参与选源。',
+      '非大陆或地区未知时，流式播放找到匹配的片源就可以开始，不再额外等待电影天堂。所有地区仍可手动选择电影天堂或其他可用片源。',
+    ],
+    fixed: [
+      // 无修复内容
+    ],
+  },
+  {
     version: '1.6.2',
     date: '2026-12-26',
     added: [

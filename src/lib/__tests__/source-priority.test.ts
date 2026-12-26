@@ -34,7 +34,7 @@ describe('video source priority', () => {
   it('moves Movie Heaven results to the front without mutating other order', () => {
     const first = makeResult('source-a', '普通源 A', '1');
     const second = makeResult('source-b', '普通源 B', '2');
-    const dytt = makeResult('dyttzy', '电影天堂', '3');
+    const dytt = { ...makeResult('dyttzy', '电影天堂', '3'), preferred: true };
     const original = [first, second, dytt];
 
     expect(prioritizeVideoSources(original)).toEqual([dytt, first, second]);
@@ -44,10 +44,20 @@ describe('video source priority', () => {
   it('selects Movie Heaven for automatic playback when it is available', () => {
     const sources = [
       makeResult('fast-source', '高速源', '1'),
-      makeResult('dyttzy', '电影天堂', '2'),
+      { ...makeResult('dyttzy', '电影天堂', '2'), preferred: true },
     ];
 
     expect(findPreferredVideoSource(sources)).toBe(sources[1]);
+  });
+
+  it('does not promote an unmarked Movie Heaven result or exclude it', () => {
+    const sources = [
+      makeResult('other', '普通源', '1'),
+      makeResult('dyttzy', '电影天堂', '2'),
+    ];
+    expect(prioritizeVideoSources(sources)).toEqual(sources);
+    expect(findPreferredVideoSource(sources)).toBeUndefined();
+    expect(prioritizeVideoSources([sources[1]])).toEqual([sources[1]]);
   });
 
   it('returns no preferred source when Movie Heaven is unavailable', () => {

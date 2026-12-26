@@ -341,7 +341,8 @@ describe('safeSearchFromApiSites', () => {
     const searchPromise = safeSearchFromApiSites(
       [...otherSites, dyttSite],
       '火遮眼',
-      false
+      false,
+      true
     );
     await Promise.resolve();
 

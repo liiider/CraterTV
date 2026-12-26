@@ -5,6 +5,7 @@ const make = (source: string, year = '2026'): SearchResult => ({
   id: '1',
   source,
   source_name: source,
+  ...(source === 'dytt' ? { preferred: true } : {}),
   title: '星河',
   poster: '',
   year,
@@ -21,13 +22,13 @@ class FakeEvents {
   }
 }
 
-function setup() {
+function setup(preferredSources = 1) {
   const events = new FakeEvents();
   const stream = openSourceStream(
     '星河',
     () => events as unknown as EventSource
   );
-  events.send({ type: 'start', totalSources: 3, preferredSources: 1 });
+  events.send({ type: 'start', totalSources: 3, preferredSources });
   const first = jest.fn();
   const update = jest.fn();
   const fail = jest.fn();
@@ -47,6 +48,18 @@ describe('progressive source selection', () => {
   });
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('starts immediately and keeps arrival order without a preferred source', () => {
+    const { events, first, watch, update } = setup(0);
+    const ordinary = { ...make('other'), source: 'dytt', source_name: '电影天堂' };
+    const off = watch();
+    events.send({ type: 'source_result', source: 'b', results: [make('b')] });
+    expect(first).toHaveBeenCalledWith([make('b')]);
+    events.send({ type: 'source_result', source: 'dytt', results: [ordinary] });
+    expect(update).toHaveBeenLastCalledWith([make('b'), ordinary], 'loading');
+    expect(first).toHaveBeenCalledTimes(1);
+    off();
   });
 
   it('starts on matching Movie Heaven results, deduplicates and never restarts on late data', () => {

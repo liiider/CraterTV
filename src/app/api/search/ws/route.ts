@@ -10,7 +10,11 @@ import {
   SEARCH_BATCH_SIZE,
   searchFromApiSiteWithTimeout,
 } from '@/lib/safe-search';
-import { partitionVideoSourcesByPreference } from '@/lib/source-priority';
+import {
+  markPreferredResults,
+  partitionVideoSourcesByPreference,
+  shouldPreferDytt,
+} from '@/lib/source-priority';
 import type { SearchResult } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -39,7 +43,10 @@ export async function GET(request: NextRequest) {
   }
   const { apiSites, safeSearchEnabled } = access;
   const progressive = searchParams.get('progressive') === '1';
-  const { preferred, others } = partitionVideoSourcesByPreference(apiSites);
+  const { preferred, others } = partitionVideoSourcesByPreference(
+    apiSites,
+    shouldPreferDytt(request.headers)
+  );
   const sites = [...preferred, ...others];
   const normalizedQuery = normalizeSearchTitle(query);
   const abort = new AbortController();
@@ -74,10 +81,11 @@ export async function GET(request: NextRequest) {
         : null;
       let nextIndex = 0;
 
-      // 电影天堂先发，空出的并发位立即补给下一个来源，不等待最慢的同批请求。
+      // 空出的并发位立即补给下一个来源，不等待最慢的同批请求。
       const worker = async () => {
         while (!abort.signal.aborted && nextIndex < sites.length) {
           const site = sites[nextIndex++];
+          const isPreferred = preferred.includes(site);
           const source = { source: site.key, sourceName: site.name };
           const sent = new Set<string>();
           const started = Date.now();
@@ -89,7 +97,7 @@ export async function GET(request: NextRequest) {
             sendEvent({
               type: 'source_partial',
               ...source,
-              results: items,
+              results: isPreferred ? markPreferredResults(items) : items,
               elapsedMs: Date.now() - started,
             });
           };
@@ -131,7 +139,7 @@ export async function GET(request: NextRequest) {
             sendEvent({
               type: 'source_result',
               ...source,
-              results,
+              results: isPreferred ? markPreferredResults(results) : results,
               timestamp: Date.now(),
               elapsedMs: Date.now() - started,
             });

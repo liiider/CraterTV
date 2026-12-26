@@ -1,7 +1,10 @@
 import { ApiSite } from '@/lib/config';
 import { searchCanonicalTitlesFromDouban } from '@/lib/douban-search';
 import { type SearchOptions, searchFromApi } from '@/lib/downstream';
-import { partitionVideoSourcesByPreference } from '@/lib/source-priority';
+import {
+  markPreferredResults,
+  partitionVideoSourcesByPreference,
+} from '@/lib/source-priority';
 import { runInBatches } from '@/lib/source-validation';
 import { searchCanonicalTitlesFromTmdb } from '@/lib/tmdb-search';
 import { SearchResult } from '@/lib/types';
@@ -158,17 +161,21 @@ export async function filterSafeSearchResults(
 export async function safeSearchFromApiSites(
   apiSites: ApiSite[],
   query: string,
-  safeSearchEnabled = false
+  safeSearchEnabled = false,
+  preferDytt = false
 ) {
   if (apiSites.length === 0) return [];
 
-  const { preferred, others } = partitionVideoSourcesByPreference(apiSites);
+  const { preferred, others } = partitionVideoSourcesByPreference(
+    apiSites,
+    preferDytt
+  );
   const results: PromiseSettledResult<SearchResult[]>[] = [];
 
   if (preferred.length > 0) {
     results.push(
       ...(await runInBatches(preferred, SEARCH_BATCH_SIZE, (site) =>
-        searchFromApiSiteWithTimeout(site, query)
+        searchFromApiSiteWithTimeout(site, query).then(markPreferredResults)
       ))
     );
   }

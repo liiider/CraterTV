@@ -1,3 +1,5 @@
+import type { SearchResult } from '@/lib/types';
+
 export interface VideoSourceIdentity {
   source?: string;
   source_name?: string;
@@ -7,6 +9,10 @@ export interface VideoSourceIdentity {
 
 const DYTT_NAME = '电影天堂';
 const DYTT_SOURCE_KEY = 'dytt';
+
+export function shouldPreferDytt(headers: Pick<Headers, 'get'>) {
+  return headers.get('x-vercel-ip-country')?.trim().toUpperCase() === 'CN';
+}
 
 export function isDyttVideoSource(source: VideoSourceIdentity) {
   const sourceName = (source.source_name || source.name || '').replaceAll(
@@ -18,33 +24,29 @@ export function isDyttVideoSource(source: VideoSourceIdentity) {
   return sourceName.includes(DYTT_NAME) || sourceKey.includes(DYTT_SOURCE_KEY);
 }
 
-export function compareVideoSourcePriority(
-  a: VideoSourceIdentity,
-  b: VideoSourceIdentity
-) {
-  return Number(isDyttVideoSource(b)) - Number(isDyttVideoSource(a));
+// 把本次搜索的优先级随结果交给播放页，避免浏览器再次按源名判断。
+export function markPreferredResults(results: SearchResult[]) {
+  return results.map((result) => ({ ...result, preferred: true }));
 }
 
-export function prioritizeVideoSources<T extends VideoSourceIdentity>(
-  sources: readonly T[]
-) {
-  return sources.slice().sort(compareVideoSourcePriority);
+export function prioritizeVideoSources(sources: readonly SearchResult[]) {
+  return sources
+    .slice()
+    .sort((a, b) => Number(b.preferred === true) - Number(a.preferred === true));
 }
 
-export function findPreferredVideoSource<T extends VideoSourceIdentity>(
-  sources: readonly T[]
-) {
-  return sources.find(isDyttVideoSource);
+export function findPreferredVideoSource(sources: readonly SearchResult[]) {
+  return sources.find((source) => source.preferred === true);
 }
 
 export function partitionVideoSourcesByPreference<
   T extends VideoSourceIdentity
->(sources: readonly T[]) {
+>(sources: readonly T[], preferDytt: boolean) {
   const preferred: T[] = [];
   const others: T[] = [];
 
   sources.forEach((source) => {
-    (isDyttVideoSource(source) ? preferred : others).push(source);
+    (preferDytt && isDyttVideoSource(source) ? preferred : others).push(source);
   });
 
   return { preferred, others };

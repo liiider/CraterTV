@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getSearchAccess } from '@/lib/config';
 import { safeSearchFromApiSites } from '@/lib/safe-search';
+import { shouldPreferDytt } from '@/lib/source-priority';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,7 +40,8 @@ export async function GET(request: NextRequest) {
     const results = await safeSearchFromApiSites(
       apiSites,
       query,
-      safeSearchEnabled
+      safeSearchEnabled,
+      shouldPreferDytt(request.headers)
     );
 
     if (results.length === 0) {

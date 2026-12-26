@@ -104,6 +104,7 @@ export interface SearchResult {
   episodes_titles: string[];
   source: string;
   source_name: string;
+  preferred?: boolean;
   class?: string;
   year: string;
   desc?: string;
