@@ -681,8 +681,6 @@ export default function DoubanPageClient({
   const getPageDescription = () => {
     if (daily) return '来自 Bangumi 番组计划的放送排期，实际更新以视频源为准';
     if (catalog === 'season') return '本季度首播的动画，按 Bangumi 热度排列';
-    if (catalog === 'preview')
-      return '预计下季度首播的动画，首播日期以实际放送为准';
     if (catalog === 'heat') return '按 Bangumi 收藏人数排列';
     if (catalog === 'score') return '按 Bangumi 上榜动画的评分排列';
     if (catalog === 'rank') return '按 Bangumi 动画综合排名排列';

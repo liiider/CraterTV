@@ -400,7 +400,7 @@ function DailyBroadcastOption({
           开放 Bangumi 动漫栏目
         </span>
         <span className='mt-1 block text-xs leading-5 text-gray-600 dark:text-gray-400'>
-          首页显示「今日新番」，动漫页开放每日放送、当季新番、新番预告和动漫排行。未分组用户默认可见。
+          首页显示「今日新番」，动漫页开放每日放送、当季新番和动漫排行。未分组用户默认可见。
         </span>
       </span>
     </label>

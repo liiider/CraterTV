@@ -13,13 +13,13 @@ export const runtime = 'nodejs';
 const headers = { 'Cache-Control': 'private, no-store' };
 
 function searchBody(list: CatalogList) {
-  const seasonal = list === 'season' || list === 'preview';
+  const seasonal = list === 'season';
   return {
     keyword: '',
     sort: seasonal ? 'heat' : list,
     filter: {
       type: [2],
-      ...(seasonal ? { air_date: seasonDates(list) } : {}),
+      ...(seasonal ? { air_date: seasonDates() } : {}),
       // 排除未进入正式排名的作品，避免少数打分占据榜首。
       ...(list === 'score' || list === 'rank' ? { rank: ['>0'] } : {}),
     },

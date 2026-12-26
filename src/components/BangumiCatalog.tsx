@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { CatalogList, CatalogPage } from '@/lib/bangumi-catalog';
 
@@ -17,10 +17,10 @@ export default function BangumiCatalog({
 }) {
   const [page, setPage] = useState<CatalogPage>({ items: [], nextOffset: 0 });
   const [request, setRequest] = useState({ offset: 0 });
+  const footerRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
     'loading'
   );
-  const seasonal = list === 'season' || list === 'preview';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -55,6 +55,24 @@ export default function BangumiCatalog({
     return () => controller.abort();
   }, [list, request, onDenied]);
 
+  useEffect(() => {
+    const footer = footerRef.current;
+    const offset = page.nextOffset;
+    if (!footer || status !== 'ready' || offset === null) return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        setStatus('loading');
+        setRequest({ offset });
+      },
+      { threshold: 0.1 }
+    );
+    observer.observe(footer);
+    return () => observer.disconnect();
+  }, [status, page.nextOffset]);
+
   if (status === 'loading' && !page.items.length) {
     return (
       <div
@@ -86,10 +104,10 @@ export default function BangumiCatalog({
               rate={item.rate}
               year={item.year}
             />
-            {seasonal ? (
+            {list === 'season' ? (
               item.date && (
                 <p className='mt-1 text-center text-xs text-gray-600 dark:text-gray-400'>
-                  {item.date} {list === 'preview' ? '预计首播' : '首播'}
+                  {item.date} 首播
                 </p>
               )
             ) : (
@@ -100,31 +118,34 @@ export default function BangumiCatalog({
           </div>
         )}
       />
-      <div
-        className='py-6 text-center text-sm text-gray-600 dark:text-gray-400'
-        role='status'
-      >
-        {status === 'ready' && !page.items.length && <p>暂无相关内容</p>}
-        {status === 'error' && (
-          <p className='mb-3'>暂时无法获取 Bangumi 动漫列表</p>
-        )}
-        {page.nextOffset !== null && (
-          <button
-            type='button'
-            disabled={status === 'loading'}
-            className='rounded-full border border-gray-300 px-6 py-2.5 hover:text-theme-primary disabled:opacity-60 dark:border-gray-600'
-            onClick={() => {
-              if (page.nextOffset === null) return;
-              setStatus('loading');
-              setRequest({ offset: page.nextOffset });
-            }}
-          >
-            {status === 'loading'
-              ? '加载中…'
-              : status === 'error'
-              ? '重试'
-              : '加载更多'}
-          </button>
+      <div role='status'>
+        {status === 'error' ? (
+          <div className='py-6 text-center text-sm text-gray-600 dark:text-gray-400'>
+            <p className='mb-3'>暂时无法获取 Bangumi 动漫列表</p>
+            <button
+              type='button'
+              className='rounded-full border border-gray-300 px-6 py-2.5 hover:text-theme-primary dark:border-gray-600'
+              onClick={() => {
+                setStatus('loading');
+                setRequest({ offset: request.offset });
+              }}
+            >
+              重试
+            </button>
+          </div>
+        ) : page.nextOffset === null ? (
+          <div className='text-center text-gray-500 py-8'>
+            {page.items.length ? '已加载全部内容' : '暂无相关内容'}
+          </div>
+        ) : (
+          <div ref={footerRef} className='flex justify-center mt-12 py-8'>
+            {status === 'loading' && (
+              <div className='flex items-center gap-2'>
+                <div className='animate-spin rounded-full h-6 w-6 border-b-2 border-theme-primary' />
+                <span className='text-gray-600'>加载中...</span>
+              </div>
+            )}
+          </div>
         )}
       </div>
     </>

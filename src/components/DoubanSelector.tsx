@@ -136,9 +136,7 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
 
   // 动漫一级选择器选项
   const animePrimaryOptions = [
-    ...(onWeekdayChange
-      ? ['每日放送', '当季新番', '新番预告', '动漫排行']
-      : []),
+    ...(onWeekdayChange ? ['每日放送', '当季新番', '动漫排行'] : []),
     '番剧',
     '剧场版',
   ].map((label) => ({ label, value: label }));
@@ -489,45 +487,44 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
             />
           </div>
 
-          {primarySelection !== '当季新番' &&
-            primarySelection !== '新番预告' && (
-              <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
-                <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
-                  {primarySelection === '每日放送'
-                    ? '放送日'
-                    : primarySelection === '动漫排行'
-                    ? '榜单'
-                    : '筛选'}
-                </span>
-                <div className='overflow-x-auto'>
-                  {primarySelection === '动漫排行' ? (
-                    <AnimeTabs
-                      options={rankingOptions}
-                      selected={secondarySelection}
-                      onSelect={onSecondaryChange}
-                    />
-                  ) : primarySelection === '每日放送' && onWeekdayChange ? (
-                    <WeekdaySelector
-                      selectedWeekday={weekday ?? ''}
-                      onWeekdayChange={onWeekdayChange}
-                    />
-                  ) : (primarySelection || animePrimaryOptions[0].value) ===
-                    '番剧' ? (
-                    <MultiLevelSelector
-                      key={`anime-tv-${primarySelection}`}
-                      onChange={handleMultiLevelChange}
-                      contentType='anime-tv'
-                    />
-                  ) : (
-                    <MultiLevelSelector
-                      key={`anime-movie-${primarySelection}`}
-                      onChange={handleMultiLevelChange}
-                      contentType='anime-movie'
-                    />
-                  )}
-                </div>
+          {primarySelection !== '当季新番' && (
+            <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
+              <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
+                {primarySelection === '每日放送'
+                  ? '放送日'
+                  : primarySelection === '动漫排行'
+                  ? '榜单'
+                  : '筛选'}
+              </span>
+              <div className='overflow-x-auto'>
+                {primarySelection === '动漫排行' ? (
+                  <AnimeTabs
+                    options={rankingOptions}
+                    selected={secondarySelection}
+                    onSelect={onSecondaryChange}
+                  />
+                ) : primarySelection === '每日放送' && onWeekdayChange ? (
+                  <WeekdaySelector
+                    selectedWeekday={weekday ?? ''}
+                    onWeekdayChange={onWeekdayChange}
+                  />
+                ) : (primarySelection || animePrimaryOptions[0].value) ===
+                  '番剧' ? (
+                  <MultiLevelSelector
+                    key={`anime-tv-${primarySelection}`}
+                    onChange={handleMultiLevelChange}
+                    contentType='anime-tv'
+                  />
+                ) : (
+                  <MultiLevelSelector
+                    key={`anime-movie-${primarySelection}`}
+                    onChange={handleMultiLevelChange}
+                    contentType='anime-movie'
+                  />
+                )}
               </div>
-            )}
+            </div>
+          )}
         </div>
       )}
 

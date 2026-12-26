@@ -129,7 +129,7 @@ it('keeps upstream errors separate from permission failures', async () => {
 });
 
 it('opens the permitted tab before data arrives and preserves manual choices', () => {
-  for (const tab of ['当季新番', '新番预告', '动漫排行']) {
+  for (const tab of ['当季新番', '动漫排行']) {
     expect(animeSelection('loading', false, tab)).toBe(tab);
     expect(animeSelection('unavailable', false, tab)).toBe(tab);
     expect(animeSelection(null, false, tab)).toBe('番剧');
@@ -152,23 +152,23 @@ const catalogRequest = (query: string) =>
     url: 'https://example.invalid/api/bangumi/catalog?' + query,
   });
 
-it('separates this season and next season across the year boundary in China', () => {
+it('falls back from the retired preview tab and rejects its API requests', async () => {
+  expect(animeSelection([], false, '新番预告')).toBe('每日放送');
+  config.UserConfig.Users[0].tags = [];
+  expect((await catalog(catalogRequest('list=preview'))).status).toBe(400);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it('switches the current season at the year boundary in China', () => {
   const before = new Date('2026-12-31T15:59:59Z');
-  expect(seasonDates('season', before)).toEqual([
-    '>=2026-10-01',
-    '<2027-01-01',
-  ]);
-  expect(seasonDates('preview', before)).toEqual([
-    '>=2027-01-01',
-    '<2027-04-01',
-  ]);
-  expect(seasonDates('season', new Date('2026-12-31T16:00:00Z'))).toEqual([
+  expect(seasonDates(before)).toEqual(['>=2026-10-01', '<2027-01-01']);
+  expect(seasonDates(new Date('2026-12-31T16:00:00Z'))).toEqual([
     '>=2027-01-01',
     '<2027-04-01',
   ]);
 });
 
-it.each(['season', 'preview', 'heat', 'score', 'rank'])(
+it.each(['season', 'heat', 'score', 'rank'])(
   'applies the existing group switch before fetching %s',
   async (list) => {
     const req = catalogRequest('list=' + list);
@@ -182,9 +182,7 @@ it.each(['season', 'preview', 'heat', 'score', 'rank'])(
     expect((await catalog(req)).status).toBe(200);
     const body = JSON.parse(upstream.mock.calls[0][1].body);
     expect(body.filter.type).toEqual([2]);
-    expect(body.sort).toBe(
-      ['season', 'preview'].includes(list) ? 'heat' : list
-    );
+    expect(body.sort).toBe(list === 'season' ? 'heat' : list);
     if (list === 'rank' || list === 'score')
       expect(body.filter.rank).toEqual(['>0']);
     config.UserConfig.Users[0].tags = ['off'];

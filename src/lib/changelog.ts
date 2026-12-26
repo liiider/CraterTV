@@ -11,6 +11,20 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '1.6.1',
+    date: '2026-12-26',
+    added: [
+      // 无新增内容
+    ],
+    changed: [
+      '「当季新番」及热度榜、评分榜、综合榜滚动到底时自动加载下一页，加载状态和末页提示与豆瓣列表一致。请求失败时可重试当前页。',
+      '移除「新番预告」入口和对应的查询参数，更新后台说明。其余栏目沿用原有权限设置。',
+    ],
+    fixed: [
+      // 无修复内容
+    ],
+  },
+  {
     version: '1.6.0',
     date: '2026-12-26',
     added: [
