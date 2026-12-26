@@ -8,6 +8,8 @@ import DoubanCardSkeleton from './DoubanCardSkeleton';
 import VideoCard from './VideoCard';
 import VirtualGrid from './VirtualGrid';
 
+const retryDelaysMs = [800, 2000];
+
 export default function BangumiCatalog({
   list,
   onDenied,
@@ -24,6 +26,9 @@ export default function BangumiCatalog({
 
   useEffect(() => {
     const controller = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
+
     async function load() {
       const response = await fetch(
         `/api/bangumi/catalog?list=${list}&offset=${request.offset}`,
@@ -34,7 +39,13 @@ export default function BangumiCatalog({
         onDenied();
         return;
       }
-      if (!response.ok) throw new Error('无法加载动漫列表');
+      if (response.status === 408 || response.status >= 500) {
+        throw new Error('动漫列表请求暂时失败');
+      }
+      if (!response.ok) {
+        setStatus('error');
+        return;
+      }
       const data: CatalogPage = await response.json();
       if (controller.signal.aborted) return;
       setPage((previous) => {
@@ -49,10 +60,23 @@ export default function BangumiCatalog({
       });
       setStatus('ready');
     }
-    load().catch(() => {
-      if (!controller.signal.aborted) setStatus('error');
-    });
-    return () => controller.abort();
+    function attempt() {
+      load().catch(() => {
+        if (controller.signal.aborted) return;
+        if (retries >= retryDelaysMs.length) {
+          setStatus('error');
+          return;
+        }
+        retryTimer = setTimeout(attempt, retryDelaysMs[retries]);
+        retries += 1;
+      });
+    }
+
+    attempt();
+    return () => {
+      clearTimeout(retryTimer);
+      controller.abort();
+    };
   }, [list, request, onDenied]);
 
   useEffect(() => {

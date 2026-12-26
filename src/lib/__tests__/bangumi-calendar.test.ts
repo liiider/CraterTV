@@ -203,6 +203,40 @@ it('rejects invalid list and pagination inputs without searching', async () => {
   expect(upstream).not.toHaveBeenCalled();
 });
 
+it('allows slow Bangumi pages to finish and still bounds the upstream wait', async () => {
+  config.UserConfig.Users[0].tags = [];
+  jest.useFakeTimers();
+  try {
+    upstream.mockImplementation(async (_, { signal }) => {
+      jest.advanceTimersByTime(30000);
+      expect(signal.aborted).toBe(false);
+      return { ok: true, json: async () => ({ total: 0, data: [] }) };
+    });
+    expect(
+      (await catalog(catalogRequest('list=season&offset=40'))).status
+    ).toBe(200);
+    expect(jest.getTimerCount()).toBe(0);
+    upstream.mockImplementationOnce(async (_, { signal }) => {
+      jest.advanceTimersByTime(36000);
+      return {
+        ok: !signal.aborted,
+        json: async () => ({ total: 0, data: [] }),
+      };
+    });
+    expect(
+      (await catalog(catalogRequest('list=season&offset=60'))).status
+    ).toBe(502);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('does not turn Bangumi rate limits into retryable gateway errors', async () => {
+  config.UserConfig.Users[0].tags = [];
+  upstream.mockResolvedValue({ ok: false, status: 429 });
+  expect((await catalog(catalogRequest('list=heat'))).status).toBe(429);
+});
+
 it('returns only usable animation cards and paginates by upstream count', async () => {
   config.UserConfig.Users[0].tags = [];
   const entry = {

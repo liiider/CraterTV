@@ -10,6 +10,9 @@ import {
 import { CURRENT_VERSION } from '@/lib/version';
 
 export const runtime = 'nodejs';
+export const maxDuration = 45;
+// 部分当季新番分页首次查询需要约 30 秒，另留时间给鉴权和响应。
+const catalogTimeoutMs = 35_000;
 const headers = { 'Cache-Control': 'private, no-store' };
 
 function searchBody(list: CatalogList) {
@@ -97,7 +100,7 @@ export async function POST(request: NextRequest) {
   }
   const offset = Number(rawOffset);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  const timer = setTimeout(() => controller.abort(), catalogTimeoutMs);
   try {
     const response = await fetch(
       `https://api.bgm.tv/v0/search/subjects?limit=20&offset=${offset}`,
@@ -112,6 +115,12 @@ export async function POST(request: NextRequest) {
         next: { revalidate: access.cacheTime },
       }
     );
+    if (response.status === 429) {
+      return NextResponse.json(
+        { error: '请求过于频繁，请稍后再试' },
+        { status: 429, headers }
+      );
+    }
     if (!response.ok) throw new Error('Bangumi search failed');
     const { data, total } = await response.json();
     if (!Array.isArray(data) || !Number.isSafeInteger(total) || total < 0) {

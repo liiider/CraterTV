@@ -11,6 +11,20 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '1.6.2',
+    date: '2026-12-26',
+    added: [
+      // 无新增内容
+    ],
+    changed: [
+      // 无变更内容
+    ],
+    fixed: [
+      '修复「当季新番」和动漫排行榜翻页时因 Bangumi 响应较慢而频繁中断的问题。单次上游请求的超时从 10 秒延长到 35 秒。',
+      '网络中断或服务端临时错误时，保留已加载内容并自动重试当前页最多两次。切换栏目时取消重试，权限不足或遇到限流时不自动重试。',
+    ],
+  },
+  {
     version: '1.6.1',
     date: '2026-12-26',
     added: [
