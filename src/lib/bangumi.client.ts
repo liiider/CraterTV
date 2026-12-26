@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
+import { catalogFor } from '@/lib/bangumi-catalog';
 import type { DoubanItem } from '@/lib/types';
 
 export const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -69,14 +70,26 @@ export function dailyItems(
   });
 }
 
+type CalendarState = BangumiCalendarData[] | 'loading' | 'unavailable' | null;
+
+// null 表示不可见。加载中就选中放送页，不等排期返回再切换分类。
+export function animeSelection(
+  calendar: CalendarState,
+  series: boolean,
+  choice: string
+): string {
+  if (choice === '剧场版' || choice === '番剧') return choice;
+  if (calendar === null) return '番剧';
+  if (choice === '每日放送' || catalogFor(choice)) return choice;
+  return series || calendar === 'unavailable' ? '番剧' : '每日放送';
+}
+
 export function useBangumiCalendar(active: boolean) {
-  const [calendar, setCalendar] = useState<
-    BangumiCalendarData[] | 'unavailable' | null
-  >(null);
+  const [calendar, setCalendar] = useState<CalendarState>('loading');
 
   useEffect(() => {
     if (!active) {
-      setCalendar(null);
+      setCalendar('loading');
       return;
     }
     const controller = new AbortController();
@@ -86,7 +99,7 @@ export function useBangumiCalendar(active: boolean) {
         cache: 'no-store',
         signal: controller.signal,
       });
-      if (response.status === 403) return null;
+      if ([401, 403, 503].includes(response.status)) return null;
       if (
         response.status === 502 &&
         (await response.json()).dailyBroadcastEnabled === true
@@ -106,7 +119,7 @@ export function useBangumiCalendar(active: boolean) {
       .catch((error) => {
         if (controller.signal.aborted) return;
         // 日历不可用时保留原有豆瓣推荐。
-        setCalendar(null);
+        setCalendar('unavailable');
         // eslint-disable-next-line no-console
         console.warn('无法加载每日放送', error);
       });

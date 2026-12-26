@@ -397,10 +397,10 @@ function DailyBroadcastOption({
       />
       <span>
         <span className='block text-sm font-medium text-gray-900 dark:text-gray-100'>
-          开放动漫「每日放送」
+          开放 Bangumi 动漫栏目
         </span>
         <span className='mt-1 block text-xs leading-5 text-gray-600 dark:text-gray-400'>
-          在首页显示「今日新番」，在动漫页显示每周排期。未分组用户默认可见，播放仍使用已授权的视频源。
+          首页显示「今日新番」，动漫页开放每日放送、当季新番、新番预告和动漫排行。未分组用户默认可见。
         </span>
       </span>
     </label>
@@ -1018,7 +1018,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
                     {group.name}
                     {group.dailyBroadcastEnabled === true && (
                       <span className='ml-2 rounded-md bg-theme-primary/10 px-2 py-1 text-xs text-theme-primary'>
-                        每日放送
+                        Bangumi 动漫
                       </span>
                     )}
                   </td>

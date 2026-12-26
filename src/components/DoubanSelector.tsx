@@ -4,12 +4,50 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 
+import { rankingOptions } from '@/lib/bangumi-catalog';
+
 import MultiLevelSelector from './MultiLevelSelector';
 import WeekdaySelector from './WeekdaySelector';
 
 interface SelectorOption {
   label: string;
   value: string;
+}
+
+function AnimeTabs({
+  options,
+  selected,
+  onSelect,
+}: {
+  options: readonly SelectorOption[];
+  selected?: string;
+  onSelect: (value: string) => void;
+}) {
+  return (
+    <div
+      className={`bg-gray-200/60 dark:bg-gray-700/60 p-1 gap-1 text-xs sm:text-sm ${
+        options.length > 3
+          ? 'grid grid-cols-3 rounded-2xl lg:inline-flex lg:rounded-full'
+          : 'inline-flex self-start rounded-full sm:self-auto'
+      }`}
+    >
+      {options.map(({ label, value }) => (
+        <button
+          type='button'
+          key={value}
+          aria-pressed={selected === value}
+          onClick={() => onSelect(value)}
+          className={`min-h-10 rounded-full px-3 sm:px-4 whitespace-nowrap font-medium transition-colors ${
+            selected === value
+              ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-500 dark:text-white'
+              : 'text-gray-700 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 interface DoubanSelectorProps {
@@ -97,11 +135,13 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
   ];
 
   // 动漫一级选择器选项
-  const animePrimaryOptions: SelectorOption[] = [
-    ...(onWeekdayChange ? [{ label: '每日放送', value: '每日放送' }] : []),
-    { label: '番剧', value: '番剧' },
-    { label: '剧场版', value: '剧场版' },
-  ];
+  const animePrimaryOptions = [
+    ...(onWeekdayChange
+      ? ['每日放送', '当季新番', '新番预告', '动漫排行']
+      : []),
+    '番剧',
+    '剧场版',
+  ].map((label) => ({ label, value: label }));
 
   // 处理多级选择器变化
   const handleMultiLevelChange = (values: Record<string, string>) => {
@@ -158,17 +198,6 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
     } else if (type === 'tv') {
       const activeIndex = tvPrimaryOptions.findIndex(
         (opt) => opt.value === (primarySelection || tvPrimaryOptions[1].value)
-      );
-      updateIndicatorPosition(
-        activeIndex,
-        primaryContainerRef,
-        primaryButtonRefs,
-        setPrimaryIndicatorStyle
-      );
-    } else if (type === 'anime') {
-      const activeIndex = animePrimaryOptions.findIndex(
-        (opt) =>
-          opt.value === (primarySelection || animePrimaryOptions[0].value)
       );
       updateIndicatorPosition(
         activeIndex,
@@ -241,17 +270,6 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
         setPrimaryIndicatorStyle
       );
       return cleanup;
-    } else if (type === 'anime') {
-      const activeIndex = animePrimaryOptions.findIndex(
-        (opt) => opt.value === primarySelection
-      );
-      const cleanup = updateIndicatorPosition(
-        activeIndex,
-        primaryContainerRef,
-        primaryButtonRefs,
-        setPrimaryIndicatorStyle
-      );
-      return cleanup;
     } else if (type === 'show') {
       const activeIndex = showPrimaryOptions.findIndex(
         (opt) => opt.value === primarySelection
@@ -264,7 +282,7 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
       );
       return cleanup;
     }
-  }, [primarySelection, onWeekdayChange]);
+  }, [primarySelection]);
 
   // 监听副选择器变化
   useEffect(() => {
@@ -464,42 +482,52 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
             <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
               分类
             </span>
-            <div className='overflow-x-auto'>
-              {renderCapsuleSelector(
-                animePrimaryOptions,
-                primarySelection || animePrimaryOptions[0].value,
-                onPrimaryChange,
-                true
-              )}
-            </div>
+            <AnimeTabs
+              options={animePrimaryOptions}
+              selected={primarySelection}
+              onSelect={onPrimaryChange}
+            />
           </div>
 
-          <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
-            <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
-              {primarySelection === '每日放送' ? '放送日' : '筛选'}
-            </span>
-            <div className='overflow-x-auto'>
-              {primarySelection === '每日放送' && weekday && onWeekdayChange ? (
-                <WeekdaySelector
-                  selectedWeekday={weekday}
-                  onWeekdayChange={onWeekdayChange}
-                />
-              ) : (primarySelection || animePrimaryOptions[0].value) ===
-              '番剧' ? (
-                <MultiLevelSelector
-                  key={`anime-tv-${primarySelection}`}
-                  onChange={handleMultiLevelChange}
-                  contentType='anime-tv'
-                />
-              ) : (
-                <MultiLevelSelector
-                  key={`anime-movie-${primarySelection}`}
-                  onChange={handleMultiLevelChange}
-                  contentType='anime-movie'
-                />
-              )}
-            </div>
-          </div>
+          {primarySelection !== '当季新番' &&
+            primarySelection !== '新番预告' && (
+              <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
+                <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
+                  {primarySelection === '每日放送'
+                    ? '放送日'
+                    : primarySelection === '动漫排行'
+                    ? '榜单'
+                    : '筛选'}
+                </span>
+                <div className='overflow-x-auto'>
+                  {primarySelection === '动漫排行' ? (
+                    <AnimeTabs
+                      options={rankingOptions}
+                      selected={secondarySelection}
+                      onSelect={onSecondaryChange}
+                    />
+                  ) : primarySelection === '每日放送' && onWeekdayChange ? (
+                    <WeekdaySelector
+                      selectedWeekday={weekday ?? ''}
+                      onWeekdayChange={onWeekdayChange}
+                    />
+                  ) : (primarySelection || animePrimaryOptions[0].value) ===
+                    '番剧' ? (
+                    <MultiLevelSelector
+                      key={`anime-tv-${primarySelection}`}
+                      onChange={handleMultiLevelChange}
+                      contentType='anime-tv'
+                    />
+                  ) : (
+                    <MultiLevelSelector
+                      key={`anime-movie-${primarySelection}`}
+                      onChange={handleMultiLevelChange}
+                      contentType='anime-movie'
+                    />
+                  )}
+                </div>
+              </div>
+            )}
         </div>
       )}
 

@@ -11,8 +11,10 @@ export function shouldSecureCookie(request: NextRequest): boolean {
   );
 }
 
-// 从cookie获取认证信息 (服务端使用)
-export function getAuthInfoFromCookie(request: NextRequest): {
+// 页面和 API 只需要读取 cookie，页面拿到的是只读 cookie 集合。
+export type AuthCookieRequest = { cookies: Pick<NextRequest['cookies'], 'get'> };
+
+export function getAuthInfoFromCookie(request: AuthCookieRequest): {
   password?: string;
   username?: string;
   signature?: string;

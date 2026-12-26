@@ -1,12 +1,19 @@
 import type { NextRequest } from 'next/server';
 
 import type { AdminConfig } from '@/lib/admin.types';
-import { BangumiCalendarData, dailyItems } from '@/lib/bangumi.client';
+import {
+  animeSelection,
+  BangumiCalendarData,
+  dailyItems,
+} from '@/lib/bangumi.client';
+import { getBroadcastAccess } from '@/lib/bangumi-access';
+import { seasonDates } from '@/lib/bangumi-catalog';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 
 import { POST as saveGroup } from '@/app/api/admin/user/route';
 import { GET, POST } from '@/app/api/bangumi/calendar/route';
+import { POST as catalog } from '@/app/api/bangumi/catalog/route';
 
 jest.mock('next/server', () => ({
   NextResponse: {
@@ -71,6 +78,9 @@ it.each([
   { tags: ['on', 'off'], expected: 200 },
 ])('enforces group permissions for $tags', async ({ tags, expected }) => {
   config.UserConfig.Users[0].tags = tags;
+  // 首屏选项只取决于站内权限，不需要等上游排期。
+  expect((await getBroadcastAccess(request('viewer'))).status).toBe(expected);
+  expect(upstream).not.toHaveBeenCalled();
   for (const handler of [GET, POST]) {
     const result = await handler(request('viewer'));
     expect(result.status).toBe(expected);
@@ -116,6 +126,122 @@ it('keeps upstream errors separate from permission failures', async () => {
     error: '获取番剧日历失败',
     dailyBroadcastEnabled: true,
   });
+});
+
+it('opens the permitted tab before data arrives and preserves manual choices', () => {
+  for (const tab of ['当季新番', '新番预告', '动漫排行']) {
+    expect(animeSelection('loading', false, tab)).toBe(tab);
+    expect(animeSelection('unavailable', false, tab)).toBe(tab);
+    expect(animeSelection(null, false, tab)).toBe('番剧');
+  }
+  expect(animeSelection('loading', false, '')).toBe('每日放送');
+  expect(animeSelection([], false, '')).toBe('每日放送');
+  expect(animeSelection('loading', true, '')).toBe('番剧');
+  expect(animeSelection([], true, '')).toBe('番剧');
+  expect(animeSelection([], false, '番剧')).toBe('番剧');
+  expect(animeSelection([], false, '剧场版')).toBe('剧场版');
+  expect(animeSelection(null, false, '')).toBe('番剧');
+  expect(animeSelection(null, false, '每日放送')).toBe('番剧');
+  expect(animeSelection(null, false, '剧场版')).toBe('剧场版');
+  expect(animeSelection('unavailable', false, '')).toBe('番剧');
+  expect(animeSelection('unavailable', false, '每日放送')).toBe('每日放送');
+});
+
+const catalogRequest = (query: string) =>
+  Object.assign(request('viewer'), {
+    url: 'https://example.invalid/api/bangumi/catalog?' + query,
+  });
+
+it('separates this season and next season across the year boundary in China', () => {
+  const before = new Date('2026-12-31T15:59:59Z');
+  expect(seasonDates('season', before)).toEqual([
+    '>=2026-10-01',
+    '<2027-01-01',
+  ]);
+  expect(seasonDates('preview', before)).toEqual([
+    '>=2027-01-01',
+    '<2027-04-01',
+  ]);
+  expect(seasonDates('season', new Date('2026-12-31T16:00:00Z'))).toEqual([
+    '>=2027-01-01',
+    '<2027-04-01',
+  ]);
+});
+
+it.each(['season', 'preview', 'heat', 'score', 'rank'])(
+  'applies the existing group switch before fetching %s',
+  async (list) => {
+    const req = catalogRequest('list=' + list);
+    expect((await catalog(req)).status).toBe(403);
+    expect(upstream).not.toHaveBeenCalled();
+    config.UserConfig.Users[0].tags = ['off', 'on'];
+    upstream.mockResolvedValue({
+      ok: true,
+      json: async () => ({ total: 0, data: [] }),
+    });
+    expect((await catalog(req)).status).toBe(200);
+    const body = JSON.parse(upstream.mock.calls[0][1].body);
+    expect(body.filter.type).toEqual([2]);
+    expect(body.sort).toBe(
+      ['season', 'preview'].includes(list) ? 'heat' : list
+    );
+    if (list === 'rank' || list === 'score')
+      expect(body.filter.rank).toEqual(['>0']);
+    config.UserConfig.Users[0].tags = ['off'];
+    expect((await catalog(req)).status).toBe(403);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('rejects invalid list and pagination inputs without searching', async () => {
+  config.UserConfig.Users[0].tags = [];
+  for (const query of [
+    'list=unknown',
+    'list=rank&offset=-1',
+    'list=season&offset=1.5',
+  ]) {
+    expect((await catalog(catalogRequest(query))).status).toBe(400);
+  }
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it('returns only usable animation cards and paginates by upstream count', async () => {
+  config.UserConfig.Users[0].tags = [];
+  const entry = {
+    id: 3,
+    type: 2,
+    name: 'Original',
+    name_cn: '星河',
+    date: '2026-02-01',
+    images: { common: 'https://example.invalid/image' },
+    rating: { score: 8.3 },
+  };
+  upstream.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      total: 40,
+      data: [
+        entry,
+        { ...entry, type: 1 },
+        { ...entry, nsfw: true },
+        { ...entry, images: null },
+      ],
+    }),
+  });
+  const response = await catalog(catalogRequest('list=heat&offset=20'));
+  expect(response.headers).toMatchObject({
+    'Cache-Control': 'private, no-store',
+  });
+  expect(await response.json()).toMatchObject({
+    items: [
+      { id: '3', title: '星河', year: '2026', rate: '8.3', position: 21 },
+    ],
+    nextOffset: 24,
+  });
+  upstream.mockRejectedValueOnce(new Error('private details'));
+  const bad = await catalog(catalogRequest('list=heat'));
+  expect(bad.status).toBe(502);
+  expect(JSON.stringify(await bad.json())).not.toContain('private details');
 });
 
 it('selects one weekday, prefers Chinese titles and skips unusable posters', () => {
